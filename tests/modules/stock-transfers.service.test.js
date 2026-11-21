@@ -57,6 +57,7 @@ describe('stock-transfers.service', () => {
   });
 
   it('createStockTransfer inserts the header and its details', async () => {
+    stocksRepository.getQuantity.mockResolvedValue(10);
     repository.insertHeader.mockResolvedValue(1);
     repository.insertDetails.mockResolvedValue();
     repository.findByIdWithDetails.mockResolvedValue({ id: 1, transfer_number: 'TRF-000001' });
@@ -290,6 +291,141 @@ describe('stock-transfers.service', () => {
 });
 
 // Regression coverage for the 2026-09-08 cross-tenant leak.
+describe('stock-transfers.service — source warehouse must hold the stock (2026-11-21)', () => {
+  const transfer = (details) => ({
+    source_warehouse_id: 1,
+    destination_warehouse_id: 2,
+    transfer_date: '2026-11-21',
+    details
+  });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    repository.insertHeader.mockResolvedValue(1);
+    repository.insertDetails.mockResolvedValue();
+    repository.findByIdWithDetails.mockResolvedValue({ id: 1, source_warehouse_id: 1, destination_warehouse_id: 2 });
+  });
+
+  it('rejects when the source warehouse has no stock of the item at all', async () => {
+    stocksRepository.getQuantity.mockResolvedValue(0);
+
+    await expect(service.createStockTransfer(fakePool, transfer([{ item_id: 7, quantity: 5 }]))).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'INSUFFICIENT_STOCK',
+      details: [{ item_id: 7, requested: 5, available: 0 }]
+    });
+    expect(repository.insertHeader).not.toHaveBeenCalled();
+    expect(repository.insertDetails).not.toHaveBeenCalled();
+  });
+
+  it('rejects when the quantity is more than the source warehouse holds', async () => {
+    stocksRepository.getQuantity.mockResolvedValue(3);
+
+    await expect(service.createStockTransfer(fakePool, transfer([{ item_id: 7, quantity: 4 }]))).rejects.toMatchObject({
+      code: 'INSUFFICIENT_STOCK',
+      details: [{ item_id: 7, requested: 4, available: 3 }]
+    });
+    expect(repository.insertHeader).not.toHaveBeenCalled();
+  });
+
+  it('allows a quantity exactly equal to the stock on hand', async () => {
+    stocksRepository.getQuantity.mockResolvedValue(5);
+
+    await expect(service.createStockTransfer(fakePool, transfer([{ item_id: 7, quantity: 5 }]))).resolves.toMatchObject({
+      data: { id: 1 }
+    });
+    expect(repository.insertHeader).toHaveBeenCalled();
+  });
+
+  it('reads the stock of the SOURCE warehouse, not the destination', async () => {
+    stocksRepository.getQuantity.mockResolvedValue(5);
+
+    await service.createStockTransfer(fakePool, transfer([{ item_id: 7, quantity: 5 }]));
+
+    expect(stocksRepository.getQuantity).toHaveBeenCalledWith(fakePool, 1, 7);
+    expect(stocksRepository.getQuantity).not.toHaveBeenCalledWith(expect.anything(), 2, expect.anything());
+  });
+
+  it('adds up the same item on several lines before comparing', async () => {
+    stocksRepository.getQuantity.mockResolvedValue(5);
+
+    await expect(
+      service.createStockTransfer(
+        fakePool,
+        transfer([
+          { item_id: 7, quantity: 3 },
+          { item_id: 7, quantity: 3 }
+        ])
+      )
+    ).rejects.toMatchObject({ code: 'INSUFFICIENT_STOCK', details: [{ item_id: 7, requested: 6, available: 5 }] });
+  });
+
+  it('reports every short item, not just the first, and still lets the well-stocked ones pass', async () => {
+    stocksRepository.getQuantity.mockImplementation(async (db, warehouseId, itemId) => ({ 7: 0, 8: 10, 9: 1 })[itemId]);
+
+    await expect(
+      service.createStockTransfer(
+        fakePool,
+        transfer([
+          { item_id: 7, quantity: 2 },
+          { item_id: 8, quantity: 4 },
+          { item_id: 9, quantity: 2 }
+        ])
+      )
+    ).rejects.toMatchObject({
+      details: [
+        { item_id: 7, requested: 2, available: 0 },
+        { item_id: 9, requested: 2, available: 1 }
+      ]
+    });
+  });
+
+  it('treats an unreadable stock value as insufficient rather than letting it through', async () => {
+    stocksRepository.getQuantity.mockResolvedValue(undefined);
+
+    await expect(service.createStockTransfer(fakePool, transfer([{ item_id: 7, quantity: 1 }]))).rejects.toMatchObject({
+      code: 'INSUFFICIENT_STOCK'
+    });
+  });
+
+  describe('updating a DRAFT', () => {
+    beforeEach(() => {
+      repository.findById.mockResolvedValue({ id: 1, status: 'DRAFT' });
+      repository.updateHeader.mockResolvedValue();
+      repository.replaceDetails.mockResolvedValue();
+    });
+
+    it('rejects raising the quantity above the stock on hand', async () => {
+      stocksRepository.getQuantity.mockResolvedValue(2);
+
+      await expect(service.updateStockTransfer(fakePool, 1, transfer([{ item_id: 7, quantity: 9 }]))).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'INSUFFICIENT_STOCK'
+      });
+      expect(repository.updateHeader).not.toHaveBeenCalled();
+      expect(repository.replaceDetails).not.toHaveBeenCalled();
+    });
+
+    it('rejects switching to a source warehouse that does not hold the item', async () => {
+      stocksRepository.getQuantity.mockImplementation(async (db, warehouseId) => (warehouseId === 1 ? 10 : 0));
+
+      await expect(
+        service.updateStockTransfer(fakePool, 1, { ...transfer([{ item_id: 7, quantity: 5 }]), source_warehouse_id: 3 })
+      ).rejects.toMatchObject({ code: 'INSUFFICIENT_STOCK' });
+    });
+
+    it('accepts an update that fits the stock', async () => {
+      stocksRepository.getQuantity.mockResolvedValue(10);
+      repository.findByIdWithDetails.mockResolvedValue({ id: 1 });
+
+      await expect(service.updateStockTransfer(fakePool, 1, transfer([{ item_id: 7, quantity: 10 }]))).resolves.toMatchObject({
+        data: { id: 1 }
+      });
+      expect(repository.replaceDetails).toHaveBeenCalled();
+    });
+  });
+});
+
 describe('stock-transfers.service — item bu_id scoping', () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -309,10 +445,12 @@ describe('stock-transfers.service — item bu_id scoping', () => {
       code: 'FORBIDDEN'
     });
     expect(repository.insertHeader).not.toHaveBeenCalled();
+    expect(stocksRepository.getQuantity).not.toHaveBeenCalled();
   });
 
   it('passes when the referenced item is in scope', async () => {
     const pool = { execute: vi.fn().mockResolvedValue([[{ id: 1, bu_id: 11 }]]) };
+    stocksRepository.getQuantity.mockResolvedValue(10);
     repository.insertHeader.mockResolvedValue(1);
     repository.insertDetails.mockResolvedValue();
     repository.findByIdWithDetails.mockResolvedValue({ id: 1 });

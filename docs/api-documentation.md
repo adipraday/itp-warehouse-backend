@@ -554,6 +554,8 @@ Read-only, dibuat backend saat transaksi inventory selesai. **Tidak ada CRUD pub
 ```
 `source_warehouse_id` **tidak boleh sama** dengan `destination_warehouse_id` (`400 SAME_WAREHOUSE`). Detail hanya `item_id` + `quantity` — **tidak ada** `unit_price`/cost di body (cost diambil dari FIFO alokasi saat complete, bukan input client).
 
+**Stok gudang asal dicek sejak create/update (2026-11-21):** tiap item harus punya stok di `source_warehouse_id` dan `quantity` tidak boleh melebihi stok yang ada di gudang itu. Kalau item yang sama muncul di beberapa baris, jumlahnya dijumlahkan dulu. Pelanggaran → **`409 INSUFFICIENT_STOCK`** dan **tidak ada dokumen yang dibuat/diubah**; `error.details` berisi semua item yang kurang: `[{ "item_id": 7, "requested": 5, "available": 0 }]`. Ini cek awal tanpa lock — stok masih bisa berubah sebelum `complete`, jadi `complete` tetap memvalidasi ulang (`409 INSUFFICIENT_STOCK` juga). Stok yang sudah "dipesan" DRAFT/APPROVED transfer lain **tidak** dikurangkan dari angka tersedia.
+
 **Efek `complete`:** alokasi FIFO dari gudang asal → mutation `OUT` di asal + mutation `IN` di tujuan → membuat cost layer baru di tujuan per alokasi (dengan `origin_cost_layer_id` menunjuk layer asal). **Tidak membentuk revenue/COGS.**
 
 **Object detail transfer:** `id, item_id, sku, name, quantity` (tanpa field cost).

@@ -132,7 +132,8 @@ export const createStockTransferSchema = {
   body: documentBody,
   response: {
     201: { type: 'object', properties: { data: { type: 'object', properties: documentProperties } } },
-    400: errorResponse
+    400: errorResponse,
+    409: errorResponse
   }
 };
 

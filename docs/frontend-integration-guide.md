@@ -1147,6 +1147,24 @@ pemiliknya belum dikenal sengaja dikecualikan — batas tenant, fail-closed).
 
 ---
 
+## 30. Transfer stok: stok gudang asal dicek saat dibuat (2026-11-21)
+
+`POST /api/stock-transfers` dan `PUT /api/stock-transfers/:id` sekarang menolak transfer yang melebihi stok gudang asal, **bukan baru gagal saat complete**.
+
+- Item harus punya stok di gudang asal, dan `quantity` ≤ stok yang tersedia di sana. Item yang sama di beberapa baris dijumlahkan.
+- Gagal → `409 INSUFFICIENT_STOCK`, `error.message` ringkasan, dan `error.details` daftar item yang kurang:
+
+```json
+{ "error": { "code": "INSUFFICIENT_STOCK", "message": "Insufficient stock at the source warehouse: item 7 (available 0, requested 5)",
+  "details": [ { "item_id": 7, "requested": 5, "available": 0 } ] } }
+```
+
+**Yang perlu diubah di frontend:** di form transfer, tampilkan stok tersedia gudang asal di samping tiap item (dari `GET /api/stocks?warehouse_id=<asal>`), batasi input `quantity`, dan tampilkan pesan per item dari `error.details` kalau backend tetap menolak. Ganti gudang asal di form = hitung ulang batasnya.
+
+Dua hal yang tidak berubah: `complete` tetap mengecek ulang stok (stok bisa berubah antara dibuat dan diselesaikan, dan 409 di sana tetap berarti tidak ada yang tersimpan), dan stok yang sudah "dipesan" DRAFT/APPROVED transfer lain **tidak** dikurangkan dari angka tersedia.
+
+---
+
 ## Dokumen terkait
 
 - [`api-documentation.md`](./api-documentation.md) — referensi lengkap tiap endpoint resource

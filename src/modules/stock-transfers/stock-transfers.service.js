@@ -19,6 +19,31 @@ function assertDifferentWarehouses(payload) {
   }
 }
 
+// A transfer may only ask for stock the source warehouse actually holds (2026-11-21): the item must
+// have stock there and the quantity may not exceed it. The same item on several lines is summed.
+// This is an early, unlocked check so the requester hears about it now rather than when someone
+// tries to complete; stock can still change in between, so completeStockTransfer keeps its own
+// locked check as the authoritative one.
+async function assertSufficientSourceStock(db, sourceWarehouseId, details) {
+  const requested = new Map();
+  for (const { item_id: itemId, quantity } of details) {
+    requested.set(itemId, (requested.get(itemId) ?? 0) + quantity);
+  }
+
+  const shortages = [];
+  for (const [itemId, quantity] of requested) {
+    const available = Number(await stocksRepository.getQuantity(db, sourceWarehouseId, itemId));
+    if (!(available >= quantity)) shortages.push({ item_id: itemId, requested: quantity, available });
+  }
+
+  if (shortages.length > 0) {
+    const summary = shortages
+      .map((s) => `item ${s.item_id} (available ${s.available}, requested ${s.requested})`)
+      .join(', ');
+    throw new ConflictError('INSUFFICIENT_STOCK', `Insufficient stock at the source warehouse: ${summary}`, shortages);
+  }
+}
+
 async function assertReversalTarget(db, reversalOfTransferId, reversalReason) {
   if (!reversalOfTransferId) return;
   if (!reversalReason) {
@@ -56,6 +81,7 @@ export async function createStockTransfer(pool, payload, userId = null, buIds = 
   assertDifferentWarehouses(payload);
   await assertReversalTarget(pool, payload.reversal_of_transfer_id, payload.reversal_reason);
   await assertItemsInScope(pool, payload.details.map((d) => d.item_id), buIds);
+  await assertSufficientSourceStock(pool, payload.source_warehouse_id, payload.details);
 
   const id = await withTransaction(pool, async (connection) => {
     const transferId = await repository.insertHeader(connection, payload, userId);
@@ -107,6 +133,7 @@ export async function updateStockTransfer(pool, id, payload, buIds = null) {
   }
   assertDifferentWarehouses(payload);
   await assertItemsInScope(pool, payload.details.map((d) => d.item_id), buIds);
+  await assertSufficientSourceStock(pool, payload.source_warehouse_id, payload.details);
 
   await withTransaction(pool, async (connection) => {
     await repository.updateHeader(connection, id, payload);
