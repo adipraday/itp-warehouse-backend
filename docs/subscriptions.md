@@ -106,7 +106,11 @@ belum punya langganan aktif, atau paketnya tanpa `entitlements`. super-admin tid
 
 1. Deploy billing-api: `npm run migrate:latest` (kolom `service_plans.entitlements`), lalu set
    `INTERNAL_SERVICE_KEY`.
-2. Deploy admin console. Di Billing → Plan, isi "Batasan paket Warkas" untuk tiap plan `warehouse`.
+2. Buat plan Warkas di billing: `sudo docker compose exec app npm run seed:warehouse-plans`. Ini membuat
+   Starter (Rp149rb), Bisnis (Rp399rb), dan Enterprise (Rp999rb) per bulan, lengkap dengan batasannya.
+   Aman dijalankan ulang: plan yang namanya sudah ada tidak diubah. Setelah itu harga dan batasan diubah
+   lewat admin console (Billing → Plan, bagian "Batasan paket Warkas"), lalu pasang langganan tiap
+   company ke salah satu plan ini.
 3. Deploy warehouse-backend: `npm run migrate:latest`, lalu set `BILLING_API_URL` dan
    `BILLING_SERVICE_KEY`. Cek `GET /api/subscription` sebagai owner sebuah company.
 4. Set `SUBSCRIPTION_ENFORCEMENT=on` dan restart.
