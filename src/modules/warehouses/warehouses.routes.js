@@ -1,5 +1,6 @@
 import { buScope } from '../../shared/auth/bu-scope.js';
 import { guard } from '../../shared/auth/role-matrix.js';
+import { enforceQuota } from '../../shared/subscriptions/subscription-guard.js';
 import * as service from './warehouses.service.js';
 import {
   listWarehousesSchema,
@@ -63,15 +64,22 @@ export async function warehousesRoutes(app) {
       throw forbidden(`business unit ${buId} is outside your business unit`);
     }
 
+    // Idempotent: only counts against the plan when it would actually create the warehouse.
+    if (!(await service.hasMainWarehouse(app.db, buId))) {
+      await enforceQuota(app, request, 'warehouses', { buId });
+    }
+
     const result = await service.provisionDefaultWarehouse(app.db, buId, ctx?.userId, app.config);
     reply.status(result.created ? 201 : 200);
     return { data: result.data };
   });
 
   app.post('/', { ...write, schema: createWarehouseSchema }, async (request, reply) => {
+    const buId = effectiveBuId(request);
+    await enforceQuota(app, request, 'warehouses', { buId });
     const result = await service.createWarehouse(
       app.db,
-      { ...request.body, bu_id: effectiveBuId(request) },
+      { ...request.body, bu_id: buId },
       request.userContext?.userId,
       app.config
     );

@@ -28,3 +28,13 @@ export class BadRequestError extends AppError {
     this.name = 'BadRequestError';
   }
 }
+
+// 402: the request is fine, but the company's subscription does not cover it (expired, a feature
+// outside the plan, or a quota already used up). Distinct from 403 so the frontend can show an
+// "upgrade / renew your plan" prompt instead of a permission error.
+export class PaymentRequiredError extends AppError {
+  constructor(code, message, details = []) {
+    super(402, code, message, details);
+    this.name = 'PaymentRequiredError';
+  }
+}

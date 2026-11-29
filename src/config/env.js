@@ -44,7 +44,12 @@ const schema = {
     R2_ACCESS_KEY_ID: { type: 'string', default: '' },
     R2_SECRET_ACCESS_KEY: { type: 'string', default: '' },
     R2_BUCKET: { type: 'string', default: '' },
-    R2_ENDPOINT: { type: 'string', default: '' }
+    R2_ENDPOINT: { type: 'string', default: '' },
+    // Paket langganan (2026-11-29): 'on' makes plans actually limit companies (402 on an expired
+    // subscription, on features outside the plan and on quotas). Default 'off' so a deploy never
+    // locks out an existing customer: put every company on its plan first (PUT
+    // /api/admin/subscriptions/:companyId), then switch on. Plans/usage are reported either way.
+    SUBSCRIPTION_ENFORCEMENT: { type: 'string', enum: ['on', 'off'], default: 'off' }
   }
 };
 

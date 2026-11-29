@@ -91,7 +91,7 @@ describe('registerUserContext — jwt mode', () => {
     await hook(request);
 
     // No bu_ids claim on this token — falls back to [buId] (B3 fail-safe).
-    expect(request.userContext).toEqual({ userId: 23, role: 'admin-bu', buId: 11, buIds: [11] });
+    expect(request.userContext).toEqual({ userId: 23, role: 'admin-bu', buId: 11, buIds: [11], companyId: null });
   });
 
   it('maps a null bu_id claim to buId: null (super-admin)', async () => {
@@ -101,7 +101,7 @@ describe('registerUserContext — jwt mode', () => {
 
     await hook(request);
 
-    expect(request.userContext).toEqual({ userId: 6, role: 'super-admin', buId: null, buIds: null });
+    expect(request.userContext).toEqual({ userId: 6, role: 'super-admin', buId: null, buIds: null, companyId: null });
   });
 
   it('reads an explicit bu_ids array (admin-bu with a grant, or owner)', async () => {
@@ -111,7 +111,7 @@ describe('registerUserContext — jwt mode', () => {
 
     await hook(request);
 
-    expect(request.userContext).toEqual({ userId: 23, role: 'admin-bu', buId: 13, buIds: [13, 15] });
+    expect(request.userContext).toEqual({ userId: 23, role: 'admin-bu', buId: 13, buIds: [13, 15], companyId: null });
   });
 
   it('treats an explicit null bu_ids the same as buId null — unrestricted', async () => {
@@ -121,7 +121,7 @@ describe('registerUserContext — jwt mode', () => {
 
     await hook(request);
 
-    expect(request.userContext).toEqual({ userId: 40, role: 'owner', buId: null, buIds: null });
+    expect(request.userContext).toEqual({ userId: 40, role: 'owner', buId: null, buIds: null, companyId: 7 });
   });
 
   it('rejects a request with no Authorization header (401)', async () => {
@@ -175,7 +175,7 @@ describe('registerUserContext — jwt mode', () => {
     const request = makeRequest({ url: '/health' });
 
     await expect(hook(request)).resolves.toBeUndefined();
-    expect(request.userContext).toEqual({ userId: null, role: null, buId: null, buIds: null });
+    expect(request.userContext).toEqual({ userId: null, role: null, buId: null, buIds: null, companyId: null });
   });
 });
 
@@ -189,7 +189,7 @@ describe('registerUserContext — header mode', () => {
     await hook(request);
 
     // The legacy header path has no multi-BU concept — buIds is just [buId].
-    expect(request.userContext).toEqual({ userId: 23, role: 'admin-bu', buId: 11, buIds: [11] });
+    expect(request.userContext).toEqual({ userId: 23, role: 'admin-bu', buId: 11, buIds: [11], companyId: null });
   });
 
   it('accepts the legacy x-warehouse-id header name as a fallback for x-bu-id', async () => {
@@ -209,7 +209,7 @@ describe('registerUserContext — header mode', () => {
     const request = makeRequest();
 
     await expect(hook(request)).resolves.toBeUndefined();
-    expect(request.userContext).toEqual({ userId: null, role: null, buId: null, buIds: null });
+    expect(request.userContext).toEqual({ userId: null, role: null, buId: null, buIds: null, companyId: null });
   });
 });
 
@@ -223,7 +223,7 @@ describe('registerUserContext — hybrid mode', () => {
 
     await hook(request);
 
-    expect(request.userContext).toEqual({ userId: 23, role: 'admin-bu', buId: 11, buIds: [11] });
+    expect(request.userContext).toEqual({ userId: 23, role: 'admin-bu', buId: 11, buIds: [11], companyId: null });
   });
 
   it('falls back to headers when the token fails verification, without rejecting', async () => {
@@ -238,7 +238,7 @@ describe('registerUserContext — hybrid mode', () => {
     });
 
     await expect(hook(request)).resolves.toBeUndefined();
-    expect(request.userContext).toEqual({ userId: 5, role: 'kasir-sales', buId: 11, buIds: [11] });
+    expect(request.userContext).toEqual({ userId: 5, role: 'kasir-sales', buId: 11, buIds: [11], companyId: null });
   });
 
   it('falls back to headers when no token is sent at all', async () => {
@@ -249,7 +249,7 @@ describe('registerUserContext — hybrid mode', () => {
 
     await hook(request);
 
-    expect(request.userContext).toEqual({ userId: 5, role: 'kasir-sales', buId: 11, buIds: [11] });
+    expect(request.userContext).toEqual({ userId: 5, role: 'kasir-sales', buId: 11, buIds: [11], companyId: null });
   });
 
   it('never rejects even with no identity at all (transition window)', async () => {

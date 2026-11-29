@@ -1,6 +1,7 @@
 import { guard } from '../../shared/auth/role-matrix.js';
 import { buScope } from '../../shared/auth/bu-scope.js';
 import { BadRequestError } from '../../shared/errors/app-error.js';
+import { enforceQuota } from '../../shared/subscriptions/subscription-guard.js';
 import * as service from './items.service.js';
 import { importItems } from './items-import.service.js';
 import { buildImportTemplate, exportItems } from './items-export.service.js';
@@ -76,7 +77,12 @@ export async function itemsRoutes(app) {
     return importItems(
       app.db,
       { buffer, filename: file.filename, mimetype: file.mimetype },
-      { userId: request.userContext?.userId, buId: request.userContext?.buId }
+      {
+        userId: request.userContext?.userId,
+        buId: request.userContext?.buId,
+        // Called with the number of NEW SKUs in the file (updates to existing items are free).
+        assertCanAdd: (adding) => enforceQuota(app, request, 'items', { buId: request.userContext?.buId, adding })
+      }
     );
   });
 
@@ -100,9 +106,11 @@ export async function itemsRoutes(app) {
   });
 
   app.post('/', { onRequest: guard('items', 'write'), schema: createItemSchema }, async (request, reply) => {
+    const buId = effectiveBuId(request);
+    await enforceQuota(app, request, 'items', { buId });
     const result = await service.createItem(
       app.db,
-      { ...request.body, bu_id: effectiveBuId(request) },
+      { ...request.body, bu_id: buId },
       request.userContext?.userId
     );
     reply.status(201);

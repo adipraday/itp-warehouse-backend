@@ -32,6 +32,13 @@ import { dashboardRoutes } from './modules/dashboard/dashboard.routes.js';
 import { deviceTokensRoutes } from './modules/device-tokens/device-tokens.routes.js';
 import { notificationsRoutes } from './modules/notifications/notifications.routes.js';
 import { itemRequestsRoutes } from './modules/item-requests/item-requests.routes.js';
+import {
+  subscriptionPlansRoutes,
+  subscriptionRoutes,
+  subscriptionAdminRoutes,
+  internalRoutes
+} from './modules/subscriptions/subscriptions.routes.js';
+import { registerSubscriptionGuard } from './shared/subscriptions/subscription-guard.js';
 import { initFirebaseMessaging } from './shared/notifications/firebase-admin.js';
 import { createObjectStorage } from './shared/storage/object-storage.js';
 
@@ -83,6 +90,10 @@ export async function buildApp({ logger = true } = {}) {
   // hard-blocks an unassigned staff user. See src/shared/auth/warehouse-assignment.js.
   await registerWarehouseAssignment(app);
   await registerActivityLog(app);
+  // Paket langganan (2026-11-29): 402 for writes on an expired/cancelled subscription and for
+  // routes outside the company's plan. A no-op until SUBSCRIPTION_ENFORCEMENT=on. preHandler, so
+  // it runs after each route's own role/scope guards. See src/shared/subscriptions/subscription-guard.js.
+  await registerSubscriptionGuard(app);
 
   app.get('/health', {
     schema: { response: { 200: { type: 'object', properties: { data: { type: 'object', properties: { status: { type: 'string' } } } } } } }
@@ -112,6 +123,10 @@ export async function buildApp({ logger = true } = {}) {
   await app.register(deviceTokensRoutes, { prefix: '/api/device-tokens' });
   await app.register(notificationsRoutes, { prefix: '/api/notifications' });
   await app.register(itemRequestsRoutes, { prefix: '/api/item-requests' });
+  await app.register(subscriptionPlansRoutes, { prefix: '/api/subscription-plans' });
+  await app.register(subscriptionRoutes, { prefix: '/api/subscription' });
+  await app.register(subscriptionAdminRoutes, { prefix: '/api/admin' });
+  await app.register(internalRoutes, { prefix: '/api/internal' });
 
   return app;
 }

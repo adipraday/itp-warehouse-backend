@@ -23,7 +23,16 @@ import { createUserDirectoryRecorder } from './user-directory-sync.js';
 //   'hybrid' - tries the bearer token first, falls back to the legacy headers
 //              if no token was sent or verification failed. No request is rejected
 //              for missing identity. Transition window only.
-const PUBLIC_PATHS = [/^\/health$/, /^\/documentation(\/|$)/, /^\/$/];
+// /api/subscription-plans: the price list is public (landing/pricing page); its writes still need a
+// super-admin token (authorize() in the route). /api/internal/*: auth-backend calls these with
+// X-Service-Key instead of a user token, checked in subscriptions.routes.js internalRoutes().
+const PUBLIC_PATHS = [
+  /^\/health$/,
+  /^\/documentation(\/|$)/,
+  /^\/$/,
+  /^\/api\/subscription-plans\/?$/,
+  /^\/api\/internal\//
+];
 
 function isPublicPath(url) {
   const path = url.split('?')[0];
@@ -48,7 +57,8 @@ function contextFromHeaders(request) {
     userId: rawUserId ? Number(rawUserId) : null,
     role: request.headers['x-user-role'] ?? null,
     buId,
-    buIds: buId == null ? null : [buId]
+    buIds: buId == null ? null : [buId],
+    companyId: null
   };
 }
 
@@ -101,7 +111,10 @@ export async function registerUserContext(app) {
             userId: Number(payload.user_id ?? payload.sub),
             role: payload.role ?? null,
             buId,
-            buIds: resolveBuIds(payload, buId)
+            buIds: resolveBuIds(payload, buId),
+            // Only set for `owner` (docs/auth-multitenant-coordination.md §7) — the company a
+            // subscription belongs to. Everyone else is placed by their BU (company-resolver.js).
+            companyId: payload.company_id == null ? null : Number(payload.company_id)
           };
           // app.db is decorated before this hook is registered (see app.js); optional here only
           // so the bare fake apps in tests/shared/user-context.test.js keep working.
@@ -120,7 +133,7 @@ export async function registerUserContext(app) {
       context = contextFromHeaders(request);
     }
 
-    request.userContext = context ?? { userId: null, role: null, buId: null, buIds: null };
+    request.userContext = context ?? { userId: null, role: null, buId: null, buIds: null, companyId: null };
 
     // Strict mode: every /api/* route needs a valid identity. Route-level
     // guard(...) still runs on top of this for role checks.

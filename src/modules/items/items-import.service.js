@@ -118,7 +118,7 @@ async function validateRows(db, rawRows, buId) {
 // completeInbound() uses, so FIFO valuation stays correct and the import
 // shows up in the ordinary /api/inbounds history as "how did this stock get
 // here" instead of an unexplained quantity jump.
-export async function importItems(pool, file, { userId = null, buId = null }) {
+export async function importItems(pool, file, { userId = null, buId = null, assertCanAdd = null }) {
   if (buId == null) {
     throw new BadRequestError(
       'BU_REQUIRED',
@@ -135,6 +135,16 @@ export async function importItems(pool, file, { userId = null, buId = null }) {
       `${errors.length} row(s) failed validation — nothing was imported`,
       errors
     );
+  }
+
+  // Plan quota (subscriptions): only SKUs that do not exist yet in this BU add to the item count.
+  if (assertCanAdd) {
+    const uniqueSkus = [...new Set(normalizedRows.map((row) => row.sku))];
+    let newSkus = 0;
+    for (const sku of uniqueSkus) {
+      if (!(await repository.findBySkuInBu(pool, sku, buId))) newSkus += 1;
+    }
+    await assertCanAdd(newSkus);
   }
 
   const result = await withTransaction(pool, async (connection) => {

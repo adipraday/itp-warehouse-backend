@@ -176,6 +176,11 @@ function deriveMainWarehouseCode(bu) {
 // returns the existing main warehouse untouched if one is already there,
 // otherwise creates one named after the BU. Requested feature, 2026-09-08 —
 // see docs/bug-report-items-contacts-cross-tenant-leak.md's closing note.
+// Whether provisionDefaultWarehouse() would be a no-op (lets the route skip the plan quota check).
+export async function hasMainWarehouse(db, buId) {
+  return (await repository.findMainWarehouseInBu(db, buId, null)) != null;
+}
+
 export async function provisionDefaultWarehouse(db, buId, userId = null, config = null) {
   if (config) await assertBusinessUnitIsUsable(config, buId);
 
