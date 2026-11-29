@@ -23,16 +23,7 @@ import { createUserDirectoryRecorder } from './user-directory-sync.js';
 //   'hybrid' - tries the bearer token first, falls back to the legacy headers
 //              if no token was sent or verification failed. No request is rejected
 //              for missing identity. Transition window only.
-// /api/subscription-plans: the price list is public (landing/pricing page); its writes still need a
-// super-admin token (authorize() in the route). /api/internal/*: auth-backend calls these with
-// X-Service-Key instead of a user token, checked in subscriptions.routes.js internalRoutes().
-const PUBLIC_PATHS = [
-  /^\/health$/,
-  /^\/documentation(\/|$)/,
-  /^\/$/,
-  /^\/api\/subscription-plans\/?$/,
-  /^\/api\/internal\//
-];
+const PUBLIC_PATHS = [/^\/health$/, /^\/documentation(\/|$)/, /^\/$/];
 
 function isPublicPath(url) {
   const path = url.split('?')[0];
@@ -112,8 +103,8 @@ export async function registerUserContext(app) {
             role: payload.role ?? null,
             buId,
             buIds: resolveBuIds(payload, buId),
-            // Only set for `owner` (docs/auth-multitenant-coordination.md §7) — the company a
-            // subscription belongs to. Everyone else is placed by their BU (company-resolver.js).
+            // Only set for `owner` (docs/auth-multitenant-coordination.md §7) — the company whose plan
+            // limits apply (billing-api). Everyone else is placed by their BU (company-resolver.js).
             companyId: payload.company_id == null ? null : Number(payload.company_id)
           };
           // app.db is decorated before this hook is registered (see app.js); optional here only

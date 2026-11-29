@@ -45,10 +45,14 @@ const schema = {
     R2_SECRET_ACCESS_KEY: { type: 'string', default: '' },
     R2_BUCKET: { type: 'string', default: '' },
     R2_ENDPOINT: { type: 'string', default: '' },
-    // Paket langganan (2026-11-29): 'on' makes plans actually limit companies (402 on an expired
-    // subscription, on features outside the plan and on quotas). Default 'off' so a deploy never
-    // locks out an existing customer: put every company on its plan first (PUT
-    // /api/admin/subscriptions/:companyId), then switch on. Plans/usage are reported either way.
+    // Paket langganan: plans, prices and subscriptions live in billing-api (admin center). Each billing
+    // plan for service `warehouse` carries entitlements (limits + features) that this service reads from
+    // GET <BILLING_API_URL>/internal/entitlements with X-Service-Key = BILLING_SERVICE_KEY (billing's
+    // INTERNAL_SERVICE_KEY). Prod: https://api-billing.itpintar.co.id. Empty = no plan limits.
+    BILLING_API_URL: { type: 'string', default: '' },
+    BILLING_SERVICE_KEY: { type: 'string', default: '' },
+    // 'on' makes plan limits actually apply (402 for a feature outside the plan or a full quota).
+    // Default 'off': set entitlements on the warehouse plans in the console first, then switch on.
     SUBSCRIPTION_ENFORCEMENT: { type: 'string', enum: ['on', 'off'], default: 'off' }
   }
 };

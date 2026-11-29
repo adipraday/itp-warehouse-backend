@@ -1,28 +1,39 @@
-# Paket Langganan & Harga
+# Paket Langganan (batasan per paket)
 
-Status: diimplementasikan 2026-11-29 di warehouse-backend. Enforcement **mati** secara default
-(`SUBSCRIPTION_ENFORCEMENT=off`) sampai semua company sudah dipasangi paketnya.
+Status: 2026-11-30. **Harga, langganan, tagihan, pembayaran, dan penanganan telat bayar ada di
+billing-api** (admin center, `admin center service/billing`). Warehouse-backend hanya **menegakkan
+batasan** paket yang dipakai sebuah company. Penegakannya mati secara default
+(`SUBSCRIPTION_ENFORCEMENT=off`).
 
-## 1. Konsep
+> Versi pertama (2026-11-29) punya katalog paket, langganan, dan tagihan sendiri di sini. Itu dobel
+> dengan billing-api, jadi sudah dihapus (migrasi `202611300001`).
 
-- **Yang berlangganan = company** (tenant paling atas di auth-backend). 1 company punya tepat 1
-  langganan aktif ke 1 paket. Semua BU, gudang, user, dan item milik company itu dihitung bersama.
-- Paket menentukan **harga**, **kuota** (gudang, item, user, BU), dan **fitur**.
-- Pembayaran **manual**: super-admin membuat tagihan, lalu mengonfirmasinya setelah transfer masuk.
-  Saat dikonfirmasi, langganan diperpanjang otomatis.
-- Company yang baru pertama kali terlihat otomatis dapat **trial 14 hari paket Bisnis**.
+## 1. Siapa mengurus apa
 
-### Katalog awal (bisa diubah tanpa deploy, lewat `PUT /api/subscription-plans/:id`)
+| | Tempat |
+|---|---|
+| Company, BU, user | auth-backend (admin console → Companies / Business Units / Users) |
+| Paket (harga dasar + per BU) dan **batasannya** | billing-api, admin console → Billing → Plan |
+| Langganan company ke paket, tagihan, pembayaran, pay link, payment gateway | billing-api (admin console → Billing) |
+| Telat bayar | billing-api dunning: pengingat, lalu company dinonaktifkan di auth (tidak bisa login) sampai dibayar |
+| Tagihan untuk owner | portal billing (`/portal`) |
+| **Menolak fitur/kuota di luar paket** | warehouse-backend (dokumen ini) |
 
-| Kode | Nama | Bulanan | Tahunan | BU | Gudang | User | Item | Fitur tambahan |
-|---|---|---|---|---|---|---|---|---|
-| `STARTER` | Starter | Rp149.000 | Rp1.490.000 | 1 | 1 | 3 | 500 | — |
-| `BISNIS` | Bisnis | Rp399.000 | Rp3.990.000 | 3 | 5 | 15 | ∞ | `stock_transfers`, `owner_insights` |
-| `ENTERPRISE` | Enterprise | Rp999.000 | Rp9.990.000 | ∞ | ∞ | ∞ | ∞ | + `integrations` |
+## 2. Batasan paket (`entitlements`)
 
-Fungsi dasar (stok, barang masuk/keluar, kasir/POS, pembelian & approval-nya, opname, retur,
-invoice, pembayaran, dashboard dasar) ada di **semua** paket. Approval sengaja tidak dibatasi,
-karena tanpa approval, penerimaan barang dan opname tidak bisa diselesaikan.
+Tiap paket billing untuk service `warehouse` punya objek `entitlements`, yang diisi di form plan
+admin console (bagian "Batasan paket Warkas"):
+
+```json
+{ "max_warehouses": 5, "max_items": null, "max_users": 15, "max_business_units": 3,
+  "features": ["stock_transfers", "owner_insights"] }
+```
+
+- `null` atau kunci yang tidak ada = tak terbatas. Nilai yang tidak valid juga dibaca sebagai tak
+  terbatas, supaya salah ketik di console tidak mengunci pelanggan yang sudah bayar.
+- Paket tanpa `entitlements` (`null`) = tanpa batas dan semua fitur aktif.
+- Kunci-kunci ini adalah kontraknya: `src/shared/subscriptions/entitlements.js` di sini harus sama
+  dengan `warehouseEntitlements.ts` di admin console.
 
 | Fitur | Yang dibatasi |
 |---|---|
@@ -30,113 +41,77 @@ karena tanpa approval, penerimaan barang dan opname tidak bisa diselesaikan.
 | `owner_insights` | `GET /api/dashboard/{branches,unusual-activity,aging,stuck-queue,cash-variance}` |
 | `integrations` | Semua request dari role `integration-readonly` / `integration-requester` (API key) |
 
-## 2. Status langganan
+| Kuota | Ditegakkan di |
+|---|---|
+| `max_warehouses` | `POST /api/warehouses`, `POST /api/warehouses/provision-default` (hanya kalau benar-benar membuat gudang) |
+| `max_items` | `POST /api/items`, `POST /api/items/import` (hanya SKU baru yang dihitung) |
+| `max_users`, `max_business_units` | **Belum ditegakkan**: user dan BU dibuat di auth-backend. Pemakaiannya sudah ditampilkan di `GET /api/subscription` |
 
-| `state` | Arti | Boleh tulis? |
-|---|---|---|
-| `TRIAL` | Masa trial berjalan | ya |
-| `ACTIVE` | Periode berbayar berjalan | ya |
-| `GRACE` | Periode sudah habis, masih dalam 7 hari masa tenggang. Frontend sebaiknya menampilkan peringatan | ya |
-| `EXPIRED` | Lewat masa tenggang | **tidak**, hanya baca |
-| `CANCELLED` | Dibatalkan oleh super-admin | **tidak**, hanya baca |
+Kuota hanya menahan **penambahan**. Company yang turun paket tetap memegang data yang sudah ada.
 
-Data selalu tetap bisa dilihat dan di-export, jadi pelanggan tidak pernah "kehilangan" datanya.
+## 3. Cara kerja
 
-Kalau pembayaran dikonfirmasi saat `ACTIVE` dan periodenya belum habis, perpanjangan dihitung dari
-**akhir periode** (bayar lebih awal tidak mengurangi hari). Dalam keadaan lain (trial, grace,
-expired), periode baru dimulai **saat konfirmasi**.
+1. Company sebuah request ditentukan dari klaim `company_id` (owner) atau dari BU home lewat
+   `business_unit_companies` (cache `bu_id → company_id` dari auth-backend).
+2. warehouse-backend memanggil
+   `GET <BILLING_API_URL>/internal/entitlements?company_id=<id>&service_code=warehouse` dengan header
+   `X-Service-Key: <BILLING_SERVICE_KEY>`. Hasilnya di-cache 60 detik per company (gagal: 15 detik).
+3. Fitur atau kuota di luar paket ditolak dengan **HTTP 402**.
 
-## 3. Error untuk frontend: HTTP 402
+**Fail-open.** Request diloloskan kalau company tidak diketahui, billing tidak bisa dihubungi, company
+belum punya langganan aktif, atau paketnya tanpa `entitlements`. super-admin tidak pernah dibatasi.
+
+## 4. Error 402 untuk frontend
 
 | `error.code` | Kapan | `error.details[0]` |
 |---|---|---|
-| `SUBSCRIPTION_EXPIRED` | Tulis data saat `EXPIRED` | `{ company_id, plan, state, current_period_end }` |
-| `SUBSCRIPTION_CANCELLED` | Tulis data saat `CANCELLED` | idem |
-| `SUBSCRIPTION_FEATURE_NOT_AVAILABLE` | Akses fitur di luar paket | `{ company_id, plan, feature }` |
+| `SUBSCRIPTION_FEATURE_NOT_AVAILABLE` | Fitur di luar paket | `{ company_id, plan, feature }` |
 | `SUBSCRIPTION_QUOTA_EXCEEDED` | Tambah gudang/item melebihi kuota | `{ company_id, plan, resource, limit, used, adding }` |
 
-Saran untuk UI: tangkap 402 secara global dan tampilkan dialog "Perpanjang / Upgrade paket" yang
-mengarah ke halaman langganan. Kode 403 tetap berarti role-nya tidak punya izin, bukan urusan paket.
+## 5. Endpoint
 
-Kuota hanya menahan **penambahan**. Company yang turun paket tetap memegang data yang sudah ada,
-hanya tidak bisa menambah lagi. Import item hanya menghitung SKU baru; update SKU yang sudah ada gratis.
-
-## 4. Endpoint
-
-### Publik
-
-`GET /api/subscription-plans`: katalog untuk landing page / halaman harga, tanpa login.
+`GET /api/subscription` (login, role apa saja di dalam sebuah company; super-admin → 400 `NO_COMPANY`):
 
 ```json
-{ "data": [ { "id": 1, "code": "STARTER", "name": "Starter", "description": "…",
-  "price_monthly": "149000.00", "price_yearly": "1490000.00",
-  "limits": { "business_units": 1, "warehouses": 1, "users": 3, "items": 500 },
-  "features": [], "is_active": true, "sort_order": 1 } ] }
+{ "data": {
+  "company_id": 7,
+  "billing_available": true,
+  "subscription": { "id": 4, "status": "active", "plan_id": 2, "plan_name": "Starter",
+                    "started_on": "2026-11-01", "ended_on": null },
+  "limited": true,
+  "features": [],
+  "usage": {
+    "warehouses": { "used": 1, "limit": 1, "remaining": 0 },
+    "items": { "used": 420, "limit": 500, "remaining": 80 },
+    "users": { "used": 2, "limit": 3, "remaining": 1 },
+    "business_units": { "used": 1, "limit": 1, "remaining": 0 }
+  }
+} }
 ```
 
-### Pengguna (role apa saja di dalam sebuah company)
+- `subscription: null` = belum berlangganan di billing.
+- `billing_available: false` = billing tidak bisa dihubungi atau belum dikonfigurasi.
+- `limited: false` = tidak ada batasan yang ditegakkan.
+- `usage.users` = user yang sudah pernah login (dari `user_directory`), jadi angkanya batas bawah.
 
-- `GET /api/subscription`: langganan company sendiri, berisi `plan`, `state`, `writable`,
-  `days_remaining`, `current_period_end`, dan `usage` (`{ used, limit, remaining }` per
-  `business_units`/`warehouses`/`users`/`items`; `limit: null` = tak terbatas). Untuk banner
-  "trial tinggal N hari" dan halaman Paket Saya.
-- `GET /api/subscription/invoices?status=&page=`: tagihan company sendiri.
+## 6. Konfigurasi
 
-### Super-admin (back-office penagihan)
-
-| Method & path | Fungsi |
+| warehouse-backend `.env` | billing-api `.env` |
 |---|---|
-| `POST /api/subscription-plans` | Buat paket baru (`code`, `name`, `price_monthly`, `price_yearly`, `limits{}`, `features[]`) |
-| `PUT /api/subscription-plans/:id` | Ubah harga, kuota, fitur, atau `is_active` (sembunyikan dari katalog) |
-| `GET /api/subscription-plans?include_inactive=true` | Termasuk paket nonaktif |
-| `GET /api/admin/subscriptions?status=&plan_id=` | Semua langganan, diurutkan dari yang paling cepat habis |
-| `GET /api/admin/subscriptions/:companyId` | Detail dan pemakaian satu company |
-| `PUT /api/admin/subscriptions/:companyId` | Override langsung: `plan_code`, `status`, `billing_cycle`, `current_period_start/end`, `company_name`, `notes` |
-| `POST /api/admin/subscriptions/:companyId/invoices` | Buat tagihan `{ plan_code, billing_cycle: MONTHLY\|YEARLY, amount?, due_date?, notes? }`. `amount` default = harga paket |
-| `GET /api/admin/subscription-invoices?company_id=&status=` | Daftar tagihan |
-| `POST /api/admin/subscription-invoices/:id/confirm` | Uang sudah masuk: `{ payment_reference?, paid_at? }` → PAID + aktifkan/perpanjang |
-| `POST /api/admin/subscription-invoices/:id/cancel` | Batalkan tagihan PENDING |
+| `BILLING_API_URL=https://api-billing.itpintar.co.id` | — |
+| `BILLING_SERVICE_KEY=<rahasia>` | `INTERNAL_SERVICE_KEY=<rahasia yang sama>` |
+| `SUBSCRIPTION_ENFORCEMENT=off` → `on` setelah batasan paket diisi | — |
 
-Nomor tagihan: `SUB-YYYYMM-000123`.
+## 7. Langkah rollout
 
-### Internal (untuk auth-backend)
+1. Deploy billing-api: `npm run migrate:latest` (kolom `service_plans.entitlements`), lalu set
+   `INTERNAL_SERVICE_KEY`.
+2. Deploy admin console. Di Billing → Plan, isi "Batasan paket Warkas" untuk tiap plan `warehouse`.
+3. Deploy warehouse-backend: `npm run migrate:latest`, lalu set `BILLING_API_URL` dan
+   `BILLING_SERVICE_KEY`. Cek `GET /api/subscription` sebagai owner sebuah company.
+4. Set `SUBSCRIPTION_ENFORCEMENT=on` dan restart.
 
-`GET /api/internal/companies/:companyId/entitlements` dengan header `X-Service-Key` (sama dengan
-`SERVICE_API_KEY`). Response-nya sama dengan `GET /api/admin/subscriptions/:companyId`.
+## 8. Belum dikerjakan
 
-**Kuota user dan BU harus ditegakkan di auth-backend**, karena di sanalah user dan BU dibuat.
-Sebelum membuat user/BU baru, auth-backend memanggil endpoint ini dan menolak kalau
-`writable === false` atau `usage.users.limit !== null && usage.users.used >= usage.users.limit`
-(sama untuk `business_units`). Ini **belum dikerjakan di auth-backend**.
-
-Catatan: `usage.users` di warehouse-backend dihitung dari `user_directory`, yaitu user yang sudah
-pernah login. Auth-backend sebaiknya menghitung dari tabel `users`-nya sendiri dan memakai endpoint
-ini hanya untuk mengambil `limit`.
-
-## 5. Cara warehouse-backend tahu company sebuah request
-
-- `owner`: dari klaim `company_id` di token.
-- Role lain: dari BU home (`bu_id`), lalu company-nya dicari lewat `GET /business-units/:id`
-  (X-Service-Key) ke auth-backend, **sekali saja**, lalu disimpan di tabel `business_unit_companies`.
-- `super-admin`: tidak pernah dibatasi.
-- Kalau company tidak bisa ditentukan (auth-backend mati untuk BU yang belum pernah terlihat), request
-  **diloloskan** (fail-open). Billing tidak boleh jadi alasan gudang berhenti beroperasi.
-
-## 6. Langkah rollout
-
-1. Deploy, lalu jalankan `npm run migrate:latest` (tabel `subscription_plans`,
-   `business_unit_companies`, `company_subscriptions`, `subscription_invoices`, dan 3 paket awal).
-2. Biarkan `SUBSCRIPTION_ENFORCEMENT=off`. Semua endpoint di atas sudah jalan dan hanya melaporkan.
-3. Untuk tiap pelanggan yang sudah ada:
-   `PUT /api/admin/subscriptions/:companyId` dengan paket dan periode yang disepakati. Company yang
-   belum diset akan otomatis mendapat trial 14 hari **sejak pertama kali diakses**.
-4. Cek `GET /api/admin/subscriptions`, pastikan tidak ada yang tak sengaja `EXPIRED` atau melebihi kuota.
-5. Set `SUBSCRIPTION_ENFORCEMENT=on` dan restart.
-
-## 7. Belum dikerjakan
-
-- Payment gateway (Midtrans/Xendit): checkout + webhook yang memanggil logika `confirmInvoice`.
-- Pengingat otomatis (notifikasi/email) menjelang langganan berakhir.
-- Owner daily digest belum dibatasi oleh fitur `owner_insights` (endpoint dashboard-nya sudah dibatasi).
-- Kuota user/BU di auth-backend (lihat §4 Internal).
-- UI frontend: halaman harga, Paket Saya, back-office tagihan, dan penanganan 402.
+- Kuota user dan BU di auth-backend (bisa memanggil billing `/internal/entitlements` yang sama).
+- Owner daily digest belum dibatasi fitur `owner_insights` (endpoint dashboard-nya sudah).
