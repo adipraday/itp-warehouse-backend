@@ -278,7 +278,11 @@ curl -X POST http://localhost:3000/api/items/import \
   -F "file=@items.csv"
 ```
 Support **CSV dan .xlsx** (deteksi otomatis dari ekstensi filename atau mimetype). Maks 5000 baris,
-maks ukuran file 10MB.
+maks ukuran file 10MB. CSV boleh memakai pemisah kolom `,` atau `;` (ditentukan dari baris header).
+
+**Penulisan angka:** tulis angka polos (`1800`; desimal harga pakai titik, `1800.50`). Format ribuan
+Indonesia (`1.800`, `1.000.000`) **ditolak**, bukan dibaca sebagai 1,8; `Rp 1800` dan `1,800` juga
+ditolak. `quantity` dan `min_stock` harus bilangan bulat.
 
 **Kolom (baris header, urutan bebas):**
 

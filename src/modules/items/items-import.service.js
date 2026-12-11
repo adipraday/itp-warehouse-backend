@@ -8,12 +8,24 @@ import * as stockMutationsRepository from '../inventory/stock-mutations/stock-mu
 import * as costLayersRepository from '../inventory/costing/cost-layers.repository.js';
 import { parseImportFile } from './items-import.parser.js';
 
+// Indonesian thousands grouping: "1.800", "14.500", "1.000.000", "1.800,50". Number()
+// would read "1.800" as 1.8, so it is rejected instead of guessed. Nothing legitimate
+// looks like this here: quantities are whole numbers and money has at most 2 decimals.
+const THOUSANDS_GROUPED = /^\d{1,3}(\.\d{3})+(,\d+)?$/;
+
 // null/undefined/'' -> null ("not given"); anything else -> Number(...), which
 // is NaN for genuine garbage input ("abc") so the caller can tell "absent"
 // (defaults apply) apart from "present but invalid" (must be rejected).
 function parseOptionalNumber(value) {
   if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'string' && THOUSANDS_GROUPED.test(value.trim())) return NaN;
   return Number(value);
+}
+
+// Appended to a number error so the uploader sees what was read and how to write it.
+function numberHint(value) {
+  if (value === null || value === undefined || value === '') return '';
+  return ` (got "${value}" — write plain digits such as 1800, without thousands separators or "Rp")`;
 }
 
 // Read-only validation pass — every DB call here is a plain read, so a file
@@ -50,10 +62,15 @@ async function validateRows(db, rawRows, buId) {
     }
 
     const minStock = parseOptionalNumber(raw.min_stock) ?? 0;
-    if (Number.isNaN(minStock) || minStock < 0) fail('min_stock must be a non-negative number');
+    // min_stock and quantity are INT columns: a decimal would be rounded silently on insert.
+    if (!Number.isInteger(minStock) || minStock < 0) {
+      fail(`min_stock must be a non-negative whole number${numberHint(raw.min_stock)}`);
+    }
 
     const sellingPrice = parseOptionalNumber(raw.selling_price) ?? 0;
-    if (Number.isNaN(sellingPrice) || sellingPrice < 0) fail('selling_price must be a non-negative number');
+    if (Number.isNaN(sellingPrice) || sellingPrice < 0) {
+      fail(`selling_price must be a non-negative number${numberHint(raw.selling_price)}`);
+    }
 
     let warehouseId = null;
     const quantity = parseOptionalNumber(raw.quantity) ?? 0;
@@ -72,9 +89,12 @@ async function validateRows(db, rawRows, buId) {
         warehouseId = warehouse.id;
       }
 
-      if (Number.isNaN(quantity) || quantity < 0) fail('quantity must be a non-negative number');
-      if (quantity > 0 && (unitCost == null || Number.isNaN(unitCost) || unitCost < 0)) {
-        fail('unit_cost is required and must be a non-negative number when quantity > 0');
+      if (!Number.isInteger(quantity) || quantity < 0) {
+        fail(`quantity must be a non-negative whole number${numberHint(raw.quantity)}`);
+      }
+      // Number.isNaN(quantity): a badly written quantity must not hide a badly written unit_cost.
+      if ((quantity > 0 || Number.isNaN(quantity)) && (unitCost == null || Number.isNaN(unitCost) || unitCost < 0)) {
+        fail(`unit_cost is required and must be a non-negative number when quantity > 0${numberHint(raw.unit_cost)}`);
       }
     } else if (raw.quantity != null && String(raw.quantity).trim() !== '') {
       fail('quantity given without a warehouse_code');

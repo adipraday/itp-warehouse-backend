@@ -201,4 +201,46 @@ describe('importItems', () => {
     expect(result.data.warehouses_stocked).toBe(2);
     expect(result.data.inbound_ids).toEqual([500, 501]);
   });
+  describe('number formats', () => {
+    const header = 'sku,name,unit,min_stock,selling_price,warehouse_code,quantity,unit_cost';
+    const row = ({ min = '', price = '', qty = '10', cost = '1800' } = {}) =>
+      csvFile(`${header}\nSKU-1,Router,pcs,${min},${price},WH-X,${qty},${cost}\n`);
+    const hint = (value) => ` (got "${value}" — write plain digits such as 1800, without thousands separators or "Rp")`;
+
+    beforeEach(() => {
+      warehousesRepository.findByCode.mockResolvedValue({ id: 5, code: 'WH-X', bu_id: BU_ID });
+    });
+
+    it.each([
+      ['unit_cost', { cost: '1.800' }, `unit_cost is required and must be a non-negative number when quantity > 0${hint('1.800')}`],
+      ['selling_price', { price: '14.500' }, `selling_price must be a non-negative number${hint('14.500')}`],
+      ['quantity', { qty: '1.000' }, `quantity must be a non-negative whole number${hint('1.000')}`],
+      ['min_stock', { min: '1.000' }, `min_stock must be a non-negative whole number${hint('1.000')}`],
+      ['a "Rp" prefix', { price: 'Rp 1800' }, `selling_price must be a non-negative number${hint('Rp 1800')}`],
+      ['a decimal quantity', { qty: '1.5' }, `quantity must be a non-negative whole number${hint('1.5')}`]
+    ])('rejects %s written ambiguously instead of guessing', async (_label, values, message) => {
+      await expect(importItems(fakePool, row(values), { userId: 1, buId: BU_ID })).rejects.toMatchObject({
+        code: 'IMPORT_VALIDATION_FAILED',
+        details: [{ row: 2, message }]
+      });
+      expect(repository.create).not.toHaveBeenCalled();
+    });
+
+    it('still accepts plain digits and prices with decimals (including the "2500.00" an export writes)', async () => {
+      repository.create.mockResolvedValue({ id: 1 });
+      inboundsRepository.insertHeader.mockResolvedValue(500);
+      stockMutationsRepository.create.mockResolvedValue(900);
+
+      await importItems(fakePool, row({ min: '50', price: '2500.00', qty: '1000', cost: '1800.5' }), { userId: 1, buId: BU_ID });
+
+      expect(repository.create).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ min_stock: 50, selling_price: 2500 }),
+        1
+      );
+      expect(inboundsRepository.insertDetails).toHaveBeenCalledWith(expect.anything(), 500, [
+        { item_id: 1, quantity: 1000, unit_price: 1800.5 }
+      ]);
+    });
+  });
 });

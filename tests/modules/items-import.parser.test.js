@@ -145,3 +145,29 @@ describe('parseImportFile — general', () => {
     });
   });
 });
+
+describe('parseImportFile — CSV delimiter', () => {
+  it('accepts the semicolon-separated CSV that Excel saves under an Indonesian locale', async () => {
+    const buffer = csvBuffer('sku;name;unit;quantity\r\nSKU-1;Router, 4 port;pcs;10\r\n');
+
+    const rows = await parseImportFile(buffer, { filename: 'items.csv' });
+
+    expect(rows).toEqual([{ sku: 'SKU-1', name: 'Router, 4 port', unit: 'pcs', quantity: '10' }]);
+  });
+
+  it('handles a semicolon CSV that starts with a UTF-8 BOM', async () => {
+    const buffer = csvBuffer('﻿sku;name;unit\nSKU-1;Router;pcs\n');
+
+    const rows = await parseImportFile(buffer, { filename: 'items.csv' });
+
+    expect(rows).toEqual([{ sku: 'SKU-1', name: 'Router', unit: 'pcs' }]);
+  });
+
+  it('keeps a comma-separated CSV intact when a value contains a semicolon', async () => {
+    const buffer = csvBuffer('sku,name,unit\nSKU-1,Router; hitam,pcs\n');
+
+    const rows = await parseImportFile(buffer, { filename: 'items.csv' });
+
+    expect(rows).toEqual([{ sku: 'SKU-1', name: 'Router; hitam', unit: 'pcs' }]);
+  });
+});

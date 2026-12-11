@@ -73,7 +73,12 @@ function parseCsv(buffer) {
   // it fires even when the file has zero data rows, unlike deriving headers
   // from rows[0] (which would be undefined in that case).
   let headers = [];
+  // Excel with an Indonesian (or European) locale saves CSV with ";" between columns.
+  // None of our column names contain either character, so the header line settles it.
+  const headerLine = buffer.toString('utf8').split(/\r?\n/, 1)[0];
+  const delimiter = headerLine.includes(';') && !headerLine.includes(',') ? ';' : ',';
   const rows = parseCsvSync(buffer, {
+    delimiter,
     columns: (headerRow) => {
       headers = headerRow.map(normalizeHeader);
       return headers;
