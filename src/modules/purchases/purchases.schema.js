@@ -3,9 +3,15 @@ const detailProperties = {
   item_id: { type: 'integer' },
   sku: { type: 'string' },
   name: { type: 'string' },
-  quantity: { type: 'integer' },
-  received_quantity: { type: 'integer' },
-  closed_quantity: { type: 'integer' },
+  // Unit the line was entered in (null = the item's base unit) and how much of it; quantity is always
+  // the base quantity that moved stock. See docs/desain-multi-satuan.md.
+  unit_id: { type: ['integer', 'null'] },
+  unit_name: { type: ['string', 'null'] },
+  conversion_factor: { type: 'number' },
+  unit_quantity: { type: 'number' },
+  quantity: { type: 'number' },
+  received_quantity: { type: 'number' },
+  closed_quantity: { type: 'number' },
   unit_price: { type: 'string' },
   amount: { type: 'string' },
   unit_cost: { type: 'string' },
@@ -132,7 +138,9 @@ const detailItem = {
   additionalProperties: false,
   properties: {
     item_id: { type: 'integer' },
-    quantity: { type: 'integer', minimum: 1 },
+    // Optional unit of the item (DUS, PAK, ...); quantity is then counted in that unit.
+    unit_id: { type: ['integer', 'null'], minimum: 1 },
+    quantity: { type: 'number', exclusiveMinimum: 0, maximum: 999999999 },
     unit_price: { type: 'number', minimum: 0, default: 0 }
   }
 };
@@ -228,18 +236,21 @@ export const receivePurchaseSchema = {
     type: 'object',
     additionalProperties: false,
     properties: {
-      // Quantities actually received per item; omit to receive everything outstanding. An item that
-      // is left out counts as 0 received.
+      // Quantities actually received, in BASE units, per purchase line; omit to receive everything
+      // outstanding. A line left out counts as 0 received. Pick the line by detail_id, or by item_id when
+      // the item is on only one line of the purchase.
       lines: {
         type: 'array',
         minItems: 1,
         items: {
           type: 'object',
-          required: ['item_id', 'quantity'],
+          required: ['quantity'],
+          anyOf: [{ required: ['item_id'] }, { required: ['detail_id'] }],
           additionalProperties: false,
           properties: {
+            detail_id: { type: 'integer' },
             item_id: { type: 'integer' },
-            quantity: { type: 'integer', minimum: 0 }
+            quantity: { type: 'number', minimum: 0, maximum: 999999999 }
           }
         }
       },

@@ -1,17 +1,14 @@
 import { NotFoundError, ConflictError, BadRequestError } from '../../shared/errors/app-error.js';
-import { addQty, qtyEquals, subQty } from '../../shared/quantity.js';
+import { addQty, subQty } from '../../shared/quantity.js';
 import { parsePagination } from '../../shared/utils/pagination.js';
 import { withTransaction } from '../../shared/database/transaction.js';
 import { withIdempotency } from '../../shared/idempotency/idempotency.guard.js';
-import { allocateFifo } from '../inventory/costing/fifo-allocator.js';
+import { stockOut, stockIn } from '../inventory/stock-movements.js';
+import { resolveLineUnits, groupLinesByItem } from '../items/item-units.resolver.js';
 import * as repository from './returns.repository.js';
 import * as invoicesRepository from '../invoices/invoices.repository.js';
 import * as inboundsRepository from '../inventory/inbounds/inbounds.repository.js';
 import * as outboundsRepository from '../inventory/outbounds/outbounds.repository.js';
-import * as stocksRepository from '../inventory/stocks/stocks.repository.js';
-import * as stockMutationsRepository from '../inventory/stock-mutations/stock-mutations.repository.js';
-import * as costLayersRepository from '../inventory/costing/cost-layers.repository.js';
-import * as costAllocationsRepository from '../inventory/costing/cost-allocations.repository.js';
 import { assertItemsInScope, assertContactInScope } from '../../shared/auth/master-data-scope.js';
 import * as warehousesRepository from '../warehouses/warehouses.repository.js';
 import { notifyStakeholders } from '../../shared/notifications/push.js';
@@ -51,8 +48,13 @@ async function assertOriginAndBuildDetails(db, { type, original_invoice_id, orig
     }
   }
 
+  // Lines may name a unit (return 1 DUS of what was bought as PCS, or the other way round); from here on
+  // quantity is the base quantity, and eligibility is per item across all of its lines.
+  const resolved = await resolveLineUnits(db, details);
+  const requestedByItem = new Map();
+
   const enriched = [];
-  for (const detail of details) {
+  for (const detail of resolved) {
     if (detail.condition === 'DAMAGED' && detail.action !== 'SCRAP') {
       throw new BadRequestError('DAMAGED_MUST_BE_SCRAPPED', `Item ${detail.item_id}: a DAMAGED item must use action SCRAP`);
     }
@@ -76,7 +78,9 @@ async function assertOriginAndBuildDetails(db, { type, original_invoice_id, orig
       : await repository.sumReturnedQuantityForTransaction(db, original_inventory_transaction_id, detail.item_id);
 
     const eligible = subQty(originLine.quantity, alreadyReturned);
-    if (detail.quantity > eligible) {
+    const requested = addQty(requestedByItem.get(detail.item_id) ?? 0, detail.quantity);
+    requestedByItem.set(detail.item_id, requested);
+    if (requested > eligible) {
       throw new ConflictError(
         'RETURN_QUANTITY_EXCEEDS_ELIGIBLE',
         `Item ${detail.item_id}: return quantity exceeds the eligible remaining quantity of ${eligible}`
@@ -221,42 +225,34 @@ export async function cancelItemReturn(pool, id) {
 // GOOD (RESTOCK or REPLACE) lines return to stock at their historical cost.
 // DAMAGED (SCRAP) lines are skipped entirely: no stock, mutation, or cost layer.
 // Returns the replacement OUTBOUND transaction id, or null if no REPLACE lines exist.
+// Quantities and unit_cost here are per BASE unit; lines of one item move stock together.
 async function completeCustomerReturn(connection, itemReturn, details, userId) {
-  const replacementLines = [];
-
-  for (const detail of details) {
-    if (detail.condition === 'DAMAGED') continue;
-
-    await stocksRepository.ensureRow(connection, itemReturn.warehouse_id, detail.item_id);
-    await stocksRepository.lockRow(connection, itemReturn.warehouse_id, detail.item_id);
-
-    const mutationId = await stockMutationsRepository.create(connection, {
-      warehouse_id: itemReturn.warehouse_id,
-      item_id: detail.item_id,
+  const returnSource = { source_type: 'RETURN', source_id: itemReturn.id, return_id: itemReturn.id };
+  for (const group of groupLinesByItem(details.filter((detail) => detail.condition !== 'DAMAGED'))) {
+    await stockIn(connection, {
+      warehouseId: itemReturn.warehouse_id,
+      itemId: group.item_id,
       type: 'RETURN_IN',
-      direction: 'IN',
-      quantity: detail.quantity,
-      total_cost: detail.total_cost,
-      source_type: 'RETURN',
-      source_id: itemReturn.id,
-      return_id: itemReturn.id
+      layers: group.lines.map((line) => ({ quantity: line.quantity, unitCost: line.unit_cost })),
+      totalCost:
+        group.lines.length === 1
+          ? group.lines[0].total_cost
+          : group.lines.reduce((sum, line) => sum + Number(line.total_cost), 0).toFixed(2),
+      source: returnSource
     });
-
-    await costLayersRepository.create(connection, {
-      warehouse_id: itemReturn.warehouse_id,
-      item_id: detail.item_id,
-      source_stock_mutation_id: mutationId,
-      quantity_received: detail.quantity,
-      quantity_remaining: detail.quantity,
-      unit_cost: detail.unit_cost
-    });
-
-    await stocksRepository.increment(connection, itemReturn.warehouse_id, detail.item_id, detail.quantity);
-
-    if (detail.action === 'REPLACE') {
-      replacementLines.push({ item_id: detail.item_id, quantity: detail.quantity, unit_price: 0 });
-    }
   }
+
+  const replacementLines = details
+    .filter((detail) => detail.condition !== 'DAMAGED' && detail.action === 'REPLACE')
+    .map((detail) => ({
+      item_id: detail.item_id,
+      unit_id: detail.unit_id ?? null,
+      unit_name: detail.unit_name ?? null,
+      conversion_factor: detail.conversion_factor ?? 1,
+      unit_quantity: detail.unit_quantity ?? detail.quantity,
+      quantity: detail.quantity,
+      unit_price: 0
+    }));
 
   if (replacementLines.length === 0) return null;
 
@@ -268,53 +264,18 @@ async function completeCustomerReturn(connection, itemReturn, details, userId) {
   }, userId);
   await outboundsRepository.insertDetails(connection, replacementTransactionId, replacementLines);
 
-  for (const line of replacementLines) {
-    await stocksRepository.ensureRow(connection, itemReturn.warehouse_id, line.item_id);
-    const stockRow = await stocksRepository.lockRow(connection, itemReturn.warehouse_id, line.item_id);
-
-    if (stockRow.quantity < line.quantity) {
-      throw new ConflictError('INSUFFICIENT_STOCK', `Insufficient replacement stock for item ${line.item_id}`);
-    }
-
-    const allocations = await allocateFifo(connection, {
+  for (const group of groupLinesByItem(replacementLines)) {
+    await stockOut(connection, {
       warehouseId: itemReturn.warehouse_id,
-      itemId: line.item_id,
-      quantityNeeded: line.quantity
+      itemId: group.item_id,
+      quantity: group.quantity,
+      source: {
+        source_type: 'INVENTORY_TRANSACTION',
+        source_id: replacementTransactionId,
+        inventory_transaction_id: replacementTransactionId
+      },
+      insufficientMessage: `Insufficient replacement stock for item ${group.item_id}`
     });
-
-    const totalCost = allocations
-      .reduce((sum, allocation) => sum + allocation.quantity * Number(allocation.unitCost), 0)
-      .toFixed(2);
-
-    const mutationId = await stockMutationsRepository.create(connection, {
-      warehouse_id: itemReturn.warehouse_id,
-      item_id: line.item_id,
-      type: 'OUT',
-      direction: 'OUT',
-      quantity: line.quantity,
-      total_cost: totalCost,
-      source_type: 'INVENTORY_TRANSACTION',
-      source_id: replacementTransactionId,
-      inventory_transaction_id: replacementTransactionId
-    });
-
-    let allocatedTotal = 0;
-    for (const allocation of allocations) {
-      await costLayersRepository.consume(connection, allocation.costLayerId, allocation.quantity);
-      await costAllocationsRepository.create(connection, {
-        consumption_mutation_id: mutationId,
-        cost_layer_id: allocation.costLayerId,
-        quantity: allocation.quantity,
-        unit_cost: allocation.unitCost
-      });
-      allocatedTotal = addQty(allocatedTotal, allocation.quantity);
-    }
-
-    if (!qtyEquals(allocatedTotal, line.quantity)) {
-      throw new ConflictError('FIFO_ALLOCATION_MISMATCH', 'FIFO allocation quantity does not match mutation quantity');
-    }
-
-    await stocksRepository.decrement(connection, itemReturn.warehouse_id, line.item_id, line.quantity);
   }
 
   await outboundsRepository.markCompleted(connection, replacementTransactionId, userId);
@@ -323,53 +284,14 @@ async function completeCustomerReturn(connection, itemReturn, details, userId) {
 
 // Every supplier-return line leaves stock via FIFO, regardless of condition/action.
 async function completeSupplierReturn(connection, itemReturn, details) {
-  for (const detail of details) {
-    await stocksRepository.ensureRow(connection, itemReturn.warehouse_id, detail.item_id);
-    const stockRow = await stocksRepository.lockRow(connection, itemReturn.warehouse_id, detail.item_id);
-
-    if (stockRow.quantity < detail.quantity) {
-      throw new ConflictError('INSUFFICIENT_STOCK', `Insufficient stock for item ${detail.item_id}`);
-    }
-
-    const allocations = await allocateFifo(connection, {
+  for (const group of groupLinesByItem(details)) {
+    await stockOut(connection, {
       warehouseId: itemReturn.warehouse_id,
-      itemId: detail.item_id,
-      quantityNeeded: detail.quantity
-    });
-
-    const totalCost = allocations
-      .reduce((sum, allocation) => sum + allocation.quantity * Number(allocation.unitCost), 0)
-      .toFixed(2);
-
-    const mutationId = await stockMutationsRepository.create(connection, {
-      warehouse_id: itemReturn.warehouse_id,
-      item_id: detail.item_id,
+      itemId: group.item_id,
+      quantity: group.quantity,
       type: 'RETURN_OUT',
-      direction: 'OUT',
-      quantity: detail.quantity,
-      total_cost: totalCost,
-      source_type: 'RETURN',
-      source_id: itemReturn.id,
-      return_id: itemReturn.id
+      source: { source_type: 'RETURN', source_id: itemReturn.id, return_id: itemReturn.id }
     });
-
-    let allocatedTotal = 0;
-    for (const allocation of allocations) {
-      await costLayersRepository.consume(connection, allocation.costLayerId, allocation.quantity);
-      await costAllocationsRepository.create(connection, {
-        consumption_mutation_id: mutationId,
-        cost_layer_id: allocation.costLayerId,
-        quantity: allocation.quantity,
-        unit_cost: allocation.unitCost
-      });
-      allocatedTotal = addQty(allocatedTotal, allocation.quantity);
-    }
-
-    if (!qtyEquals(allocatedTotal, detail.quantity)) {
-      throw new ConflictError('FIFO_ALLOCATION_MISMATCH', 'FIFO allocation quantity does not match mutation quantity');
-    }
-
-    await stocksRepository.decrement(connection, itemReturn.warehouse_id, detail.item_id, detail.quantity);
   }
 
   return null;

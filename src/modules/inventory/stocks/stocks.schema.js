@@ -7,8 +7,8 @@ const stockProperties = {
   sku: { type: 'string' },
   item_name: { type: 'string' },
   unit: { type: 'string' },
-  min_stock: { type: 'integer' },
-  quantity: { type: 'integer' },
+  min_stock: { type: 'number' },
+  quantity: { type: 'number' },
   updated_at: { type: 'string' }
 };
 

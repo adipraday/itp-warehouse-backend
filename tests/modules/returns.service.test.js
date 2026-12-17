@@ -260,7 +260,7 @@ describe('returns.service completion', () => {
     expect(outboundsRepository.insertDetails).toHaveBeenCalledWith(
       expect.anything(),
       70,
-      [{ item_id: 1, quantity: 3, unit_price: 0 }]
+      [{ item_id: 1, quantity: 3, unit_price: 0, unit_id: null, unit_name: null, conversion_factor: 1, unit_quantity: 3 }]
     );
     expect(stockMutationsRepository.create).toHaveBeenNthCalledWith(
       2,

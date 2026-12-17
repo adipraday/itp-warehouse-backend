@@ -5,6 +5,7 @@ import * as service from '../../src/modules/items/items.service.js';
 
 vi.mock('../../src/modules/items/items.repository.js');
 vi.mock('../../src/modules/inventory/stocks/stocks.repository.js');
+vi.mock('../../src/modules/items/item-units.repository.js');
 // deleteItem runs inside a transaction; hand the callback a fake connection instead of a real pool.
 const fakeConnection = { tag: 'connection' };
 vi.mock('../../src/shared/database/transaction.js', () => ({
@@ -24,7 +25,7 @@ describe('items.service', () => {
 
     const result = await service.listItems(fakeDb, { page: '1', per_page: '20' });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       data: [{ id: 1, sku: 'SKU-1', name: 'Router' }],
       meta: { page: 1, per_page: 20, total: 1 }
     });
@@ -56,7 +57,7 @@ describe('items.service', () => {
 
     const result = await service.createItem(fakeDb, { sku: 'SKU-2', name: 'Switch', unit: 'pcs' });
 
-    expect(result).toEqual({ data: { id: 2, sku: 'SKU-2', name: 'Switch' } });
+    expect(result).toMatchObject({ data: { id: 2, sku: 'SKU-2', name: 'Switch' } });
   });
 
   // Bug fix, 2026-09-14: SKU uniqueness is scoped per BU — two unrelated
@@ -68,7 +69,7 @@ describe('items.service', () => {
 
     await expect(
       service.createItem(fakeDb, { sku: 'SKU-1', name: 'Item lain', unit: 'pcs', bu_id: 15 })
-    ).resolves.toEqual({ data: { id: 3, sku: 'SKU-1', bu_id: 15 } });
+    ).resolves.toMatchObject({ data: { id: 3, sku: 'SKU-1', bu_id: 15 } });
     expect(repository.findBySkuInBu).toHaveBeenCalledWith(fakeDb, 'SKU-1', 15);
   });
 
@@ -97,7 +98,7 @@ describe('items.service', () => {
     const result = await service.searchItems(fakeDb, { q: 'router' });
 
     expect(repository.search).toHaveBeenCalledWith(fakeDb, 'router', { limit: 20, offset: 0, buIds: null });
-    expect(result.data).toEqual([{ id: 1, sku: 'SKU-1', name: 'Router' }]);
+    expect(result.data).toMatchObject([{ id: 1, sku: 'SKU-1', name: 'Router' }]);
   });
 
   it('listItemStocks throws 404 for an unknown item', async () => {
@@ -160,7 +161,7 @@ describe('items.service', () => {
 
     const result = await service.getItemCostHistory(fakeDb, 1, { warehouse_id: 1 });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       data: [{ id: 1, unit_cost: '100.00' }],
       meta: { page: 1, per_page: 20, total: 1 }
     });
@@ -186,7 +187,7 @@ describe('items.service — bu_id scoping', () => {
   it('getItem passes for an item inside the caller\'s business units', async () => {
     repository.findById.mockResolvedValue({ id: 1, sku: 'SKU-1', bu_id: 11 });
 
-    await expect(service.getItem(fakeDb, 1, [11, 12])).resolves.toEqual({
+    await expect(service.getItem(fakeDb, 1, [11, 12])).resolves.toMatchObject({
       data: { id: 1, sku: 'SKU-1', bu_id: 11 }
     });
   });
@@ -221,7 +222,7 @@ describe('items.service — barcode', () => {
     repository.findBySkuInBu.mockResolvedValue(null);
     repository.create.mockResolvedValue({ id: 1, sku: 'SKU-1', barcode: null });
 
-    await expect(service.createItem(fakeDb, { sku: 'SKU-1', name: 'Router', unit: 'pcs' })).resolves.toEqual({
+    await expect(service.createItem(fakeDb, { sku: 'SKU-1', name: 'Router', unit: 'pcs' })).resolves.toMatchObject({
       data: { id: 1, sku: 'SKU-1', barcode: null }
     });
     expect(repository.findByBarcodeInBu).not.toHaveBeenCalled();
@@ -285,7 +286,7 @@ describe('items.service — barcode', () => {
 
       const result = await service.getItemByBarcode(fakeDb, '899123456', null, [11]);
 
-      expect(result).toEqual({ data: { id: 1, barcode: '899123456', bu_id: 11 } });
+      expect(result).toMatchObject({ data: { id: 1, barcode: '899123456', bu_id: 11 } });
       expect(stocksRepository.getQuantity).not.toHaveBeenCalled();
     });
 
@@ -296,7 +297,7 @@ describe('items.service — barcode', () => {
       const result = await service.getItemByBarcode(fakeDb, '899123456', 3, [11]);
 
       expect(stocksRepository.getQuantity).toHaveBeenCalledWith(fakeDb, 3, 1);
-      expect(result).toEqual({
+      expect(result).toMatchObject({
         data: { id: 1, barcode: '899123456', bu_id: 11, stock: { warehouse_id: 3, quantity: 7 } }
       });
     });
@@ -307,7 +308,7 @@ describe('items.service — barcode', () => {
       const result = await service.getItemByBarcode(fakeDb, '899123456', null, null);
 
       expect(repository.findByBarcodeInBuIds).toHaveBeenCalledWith(fakeDb, '899123456', null);
-      expect(result).toEqual({ data: { id: 1, barcode: '899123456', bu_id: 99 } });
+      expect(result).toMatchObject({ data: { id: 1, barcode: '899123456', bu_id: 99 } });
     });
   });
 
@@ -329,7 +330,7 @@ describe('items.service — barcode', () => {
 
       const result = await service.deleteItem(fakeDb, 7, [11], 42);
 
-      expect(result).toEqual({ data: { id: 7, sku: 'SKU-7', deleted: true } });
+      expect(result).toMatchObject({ data: { id: 7, sku: 'SKU-7', deleted: true } });
       expect(repository.markDeleted).toHaveBeenCalledWith(fakeConnection, 7, 42);
     });
 

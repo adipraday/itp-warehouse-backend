@@ -6,8 +6,8 @@ const costLayerProperties = {
   item_name: { type: ['string', 'null'] },
   source_stock_mutation_id: { type: 'integer' },
   origin_cost_layer_id: { type: ['integer', 'null'] },
-  quantity_received: { type: 'integer' },
-  quantity_remaining: { type: 'integer' },
+  quantity_received: { type: 'number' },
+  quantity_remaining: { type: 'number' },
   unit_cost: { type: 'string' },
   created_at: { type: 'string' }
 };
@@ -94,7 +94,7 @@ export const costSummarySchema = {
         data: {
           type: 'object',
           properties: {
-            quantity_remaining: { type: 'integer' },
+            quantity_remaining: { type: 'number' },
             total_value: { type: 'string' }
           }
         }

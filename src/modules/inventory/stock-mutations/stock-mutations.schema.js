@@ -9,7 +9,7 @@ const mutationProperties = {
   item_unit: { type: ['string', 'null'] },
   type: { type: 'string' },
   direction: { type: 'string' },
-  quantity: { type: 'integer' },
+  quantity: { type: 'number' },
   total_cost: { type: 'string' },
   source_type: { type: 'string' },
   source_id: { type: 'integer' },

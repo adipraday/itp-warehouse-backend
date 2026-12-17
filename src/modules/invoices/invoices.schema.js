@@ -3,7 +3,13 @@ const detailProperties = {
   item_id: { type: 'integer' },
   sku: { type: 'string' },
   name: { type: 'string' },
-  quantity: { type: 'integer' },
+  // Unit the line was entered in (null = the item's base unit) and how much of it; quantity is always
+  // the base quantity that moved stock. See docs/desain-multi-satuan.md.
+  unit_id: { type: ['integer', 'null'] },
+  unit_name: { type: ['string', 'null'] },
+  conversion_factor: { type: 'number' },
+  unit_quantity: { type: 'number' },
+  quantity: { type: 'number' },
   unit_price: { type: 'string' },
   amount: { type: 'string' },
   unit_cost: { type: 'string' },

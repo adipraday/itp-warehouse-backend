@@ -1,6 +1,6 @@
 const stockSummaryProperties = {
   total_items: { type: 'integer' },
-  total_quantity: { type: 'integer' },
+  total_quantity: { type: 'number' },
   total_value: { type: 'string' },
   low_stock_count: { type: 'integer' },
   out_of_stock_count: { type: 'integer' }

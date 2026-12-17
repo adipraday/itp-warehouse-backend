@@ -66,11 +66,11 @@ export async function findByIdForUpdate(connection, id) {
 
 export async function findDetails(db, invoiceId) {
   const [rows] = await db.execute(
-    `SELECT d.id, d.item_id, i.sku, i.name, d.quantity, d.unit_price, d.amount, d.unit_cost, d.cost_amount
+    `SELECT d.id, d.item_id, i.sku, i.name, d.unit_id, d.unit_name, d.conversion_factor, d.unit_quantity, d.quantity, d.unit_price, d.amount, d.unit_cost, d.cost_amount
      FROM invoice_details d
      JOIN items i ON i.id = d.item_id
      WHERE d.invoice_id = ?
-     ORDER BY d.item_id ASC`,
+     ORDER BY d.item_id ASC, d.id ASC`,
     [invoiceId]
   );
   return rows;

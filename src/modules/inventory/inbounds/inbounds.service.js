@@ -4,9 +4,8 @@ import { withTransaction } from '../../../shared/database/transaction.js';
 import { withIdempotency } from '../../../shared/idempotency/idempotency.guard.js';
 import { assertItemsInScope, assertContactInScope } from '../../../shared/auth/master-data-scope.js';
 import * as repository from './inbounds.repository.js';
-import * as stocksRepository from '../stocks/stocks.repository.js';
-import * as stockMutationsRepository from '../stock-mutations/stock-mutations.repository.js';
-import * as costLayersRepository from '../costing/cost-layers.repository.js';
+import { stockIn, baseUnitCost } from '../stock-movements.js';
+import { resolveLineUnits, groupLinesByItem } from '../../items/item-units.resolver.js';
 import * as warehousesRepository from '../../warehouses/warehouses.repository.js';
 import { notifyStakeholders, WAREHOUSE_STAFF_ROLES } from '../../../shared/notifications/push.js';
 
@@ -48,10 +47,11 @@ export async function createInbound(pool, payload, userId = null, buIds = null) 
   await assertReversalTarget(pool, payload.reversal_of_transaction_id, payload.reversal_reason);
   await assertContactInScope(pool, payload.contact_id, buIds);
   await assertItemsInScope(pool, payload.details.map((d) => d.item_id), buIds);
+  const details = await resolveLineUnits(pool, payload.details);
 
   const id = await withTransaction(pool, async (connection) => {
     const transactionId = await repository.insertHeader(connection, payload, userId);
-    await repository.insertDetails(connection, transactionId, payload.details);
+    await repository.insertDetails(connection, transactionId, details);
     return transactionId;
   });
 
@@ -67,10 +67,11 @@ export async function updateInbound(pool, id, payload, buIds = null) {
   }
   await assertContactInScope(pool, payload.contact_id, buIds);
   await assertItemsInScope(pool, payload.details.map((d) => d.item_id), buIds);
+  const details = await resolveLineUnits(pool, payload.details);
 
   await withTransaction(pool, async (connection) => {
     await repository.updateHeader(connection, id, payload);
-    await repository.replaceDetails(connection, id, payload.details);
+    await repository.replaceDetails(connection, id, details);
   });
 
   const updated = await repository.findByIdWithDetails(pool, id);
@@ -111,34 +112,21 @@ export async function completeInbound(pool, id, { idempotencyKey, endpoint, body
 
       const details = await repository.findDetails(connection, id);
 
-      for (const detail of details) {
-        await stocksRepository.ensureRow(connection, transaction.warehouse_id, detail.item_id);
-        await stocksRepository.lockRow(connection, transaction.warehouse_id, detail.item_id);
-
-        const totalCost = (detail.quantity * Number(detail.unit_price)).toFixed(2);
-
-        const mutationId = await stockMutationsRepository.create(connection, {
-          warehouse_id: transaction.warehouse_id,
-          item_id: detail.item_id,
-          type: 'IN',
-          direction: 'IN',
-          quantity: detail.quantity,
-          total_cost: totalCost,
-          source_type: 'INVENTORY_TRANSACTION',
-          source_id: transaction.id,
-          inventory_transaction_id: transaction.id
+      // One mutation per item, one FIFO layer per line: a DUS line and a PCS line of one item were
+      // bought at different prices and keep their own per-PCS cost.
+      for (const group of groupLinesByItem(details)) {
+        await stockIn(connection, {
+          warehouseId: transaction.warehouse_id,
+          itemId: group.item_id,
+          layers: group.lines.map((line) => ({
+            quantity: line.quantity,
+            unitCost: baseUnitCost(line.unit_price, line.conversion_factor)
+          })),
+          totalCost: group.lines
+            .reduce((sum, line) => sum + Number(line.unit_quantity ?? line.quantity) * Number(line.unit_price), 0)
+            .toFixed(2),
+          source: { source_type: 'INVENTORY_TRANSACTION', source_id: transaction.id, inventory_transaction_id: transaction.id }
         });
-
-        await costLayersRepository.create(connection, {
-          warehouse_id: transaction.warehouse_id,
-          item_id: detail.item_id,
-          source_stock_mutation_id: mutationId,
-          quantity_received: detail.quantity,
-          quantity_remaining: detail.quantity,
-          unit_cost: detail.unit_price
-        });
-
-        await stocksRepository.increment(connection, transaction.warehouse_id, detail.item_id, detail.quantity);
       }
 
       await repository.markCompleted(connection, id, userId);

@@ -1,6 +1,6 @@
 # Desain: Multi-satuan & qty desimal
 
-Status: **draf desain**, belum ada kode yang diubah. Tanggal: 2026-12-17.
+Status: **Fase A dan B selesai di backend** (branch `multi-satuan`), diuji di salinan DB produksi. Fase C (aplikasi) belum dimulai. Tanggal: 2026-12-17.
 
 ## 1. Masalah
 
@@ -56,6 +56,8 @@ Saat ini `unit_cost DECIMAL(15,2)` per satuan dasar. Contoh: dus Rp100.000 isi 2
 
 Usulan: `inventory_cost_layers.unit_cost`, `inventory_cost_allocations.unit_cost`, dan `invoice_details.unit_cost` menjadi **DECIMAL(19,6)**. Kolom total (`total_cost`, `cost_amount`) tetap 2 desimal dan dibulatkan sekali di akhir. Pembulatan `.toFixed(2)` di sales.service (unitCost per baris) juga perlu dihapus.
 
+**Keputusan Fase B:** `invoice_details.unit_cost` dan `item_return_details.unit_cost` **tetap 2 desimal**. Yang penting tepat adalah `cost_amount` per baris, dan itu kini dihitung dari total FIFO per item lalu dibagi proporsional ke baris (sisa pembulatan ke baris terakhir), jadi jumlahnya selalu sama dengan mutasi. `unit_cost` per baris hanya informasi.
+
 Fase A baru mengubah kolom milik FIFO (`inventory_cost_layers` dan `inventory_cost_allocations`). `invoice_details.unit_cost` dan pembulatan di sales.service menyusul di Fase B, karena selama belum ada konversi satuan, HPP per pcs memang selalu 2 desimal. Query SQL yang mengalikan qty dengan harga/HPP dibungkus `ROUND(..., 2)` supaya API tetap mengembalikan 2 desimal.
 
 ### 3.5 Baris dokumen: kolom baru
@@ -98,13 +100,15 @@ Alokasi biaya FIFO dibagi kembali ke tiap baris secara proporsional terhadap `qu
 ## 5. API
 
 - `GET/POST/PATCH /items` dan `/items/:id`: tambah `allow_decimal` dan array `units: [{ id, name, conversion_factor, barcode, selling_price }]`.
-- `POST /items/:id/units`, `PATCH /items/:id/units/:unitId`, `DELETE /items/:id/units/:unitId`: PATCH menolak perubahan `conversion_factor` kalau satuan sudah pernah dipakai (409 `UNIT_IN_USE`).
-- `GET /items/by-barcode/:barcode`: mencari di `items.barcode` lalu `item_units.barcode`. Respons menambahkan `unit: { id, name, conversion_factor, selling_price }`, atau `null` untuk satuan dasar. Kasir yang scan barcode dus langsung mendapat 1 DUS.
+- `POST /items/:id/units`, `PUT /items/:id/units/:unitId`, `DELETE /items/:id/units/:unitId`: PUT menolak perubahan `conversion_factor` kalau satuan sudah pernah dipakai (409 `UNIT_IN_USE`).
+- `GET /items/by-barcode/:barcode`: mencari di `items.barcode` lalu `item_units.barcode`. Respons menambahkan `scanned_unit: { id, name, conversion_factor, selling_price }`, atau `null` untuk satuan dasar. Barcode unik lintas `items.barcode` dan `item_units.barcode` dalam satu unit bisnis. Kasir yang scan barcode dus langsung mendapat 1 DUS.
 - Semua endpoint pembuatan dokumen: baris detail menerima `unit_id` (opsional) dan `quantity`.
   - **Keputusan kompatibilitas:** jika `unit_id` dikirim, `quantity` di request berarti jumlah **dalam satuan tersebut**, lalu server menghitung qty dasar. Jika tidak dikirim, artinya sama seperti sekarang.
   - Respons mengembalikan `unit_id`, `unit_name`, `conversion_factor`, `unit_quantity`, dan `quantity` (dasar).
 - Schema Fastify: `quantity: { type: 'integer' }` (37 tempat di 14 file schema) berubah menjadi `type: 'number'`. Validasi "bulat kalau `allow_decimal = FALSE`" dikerjakan di service karena butuh data item.
-- Stok (`GET /stocks`, ekspor stok): tambah `quantity_breakdown`, misalnya `"5 DUS 10 PCS"`, dipecah dari satuan terbesar. Angka `quantity` tetap satuan dasar.
+- Terima pembelian (`POST /purchases/:id/receive`): `lines[].quantity` selalu dalam **satuan dasar**. Baris dipilih dengan `detail_id`, atau `item_id` kalau item itu hanya ada di satu baris (kalau tidak, 400 `AMBIGUOUS_ITEM`). Penerimaan sebagian dus (mis. 30 pcs dari baris dus isi 24) dicatat di inbound dalam satuan dasar; layer FIFO tetap memakai HPP per pcs yang persis.
+- Struk penjualan mencetak `1 DUS x 95.000` untuk baris satuan tambahan.
+- (Fase C) Stok (`GET /stocks`, ekspor stok): tambah `quantity_breakdown`, misalnya `"5 DUS 10 PCS"`, dipecah dari satuan terbesar. Angka `quantity` tetap satuan dasar.
 
 ## 6. Aplikasi (Flutter & web)
 
@@ -123,12 +127,12 @@ Fase lanjutan: tambah kolom opsional `satuan_2, isi_2, barcode_2, harga_2` sampa
 
 | Fase | Isi | Bisa rilis sendiri? |
 |---|---|---|
-| **A. Fondasi DB** ✅ kode selesai, migrasi belum diuji ke MariaDB | Migrasi INT → DECIMAL(15,3), presisi `unit_cost` FIFO (19,6), `typeCast` qty, helper qty. Belum ada fitur baru | Ya. Tidak ada perubahan perilaku, jadi aman dirilis lebih dulu |
-| **B. Satuan di backend** | Tabel `item_units`, CRUD satuan, barcode per satuan, kolom satuan di baris dokumen, unique `unit_key`, agregasi per item di 6 service | Ya. Klien lama tetap jalan |
+| **A. Fondasi DB** ✅ selesai, diuji di salinan DB produksi | Migrasi INT → DECIMAL(15,3), presisi `unit_cost` FIFO (19,6), `typeCast` qty, helper qty. Belum ada fitur baru | Ya. Tidak ada perubahan perilaku, jadi aman dirilis lebih dulu |
+| **B. Satuan di backend** ✅ selesai, diuji di salinan DB produksi (migrasi up/down/up identik, 24 cek alur end-to-end) | Tabel `item_units`, CRUD satuan, barcode per satuan, kolom satuan di baris dokumen, unique `unit_key`, agregasi per item di 6 service | Ya. Klien lama tetap jalan |
 | **C. Aplikasi** | Form item, kasir (scan dus), dokumen gudang, struk, tampilan breakdown stok | Butuh B |
 | **D. Desimal & impor** | Toggle `allow_decimal` di UI, keyboard desimal, kolom impor satuan | Butuh A–C |
 
-Tes yang wajib ada sebelum B dirilis: penjualan campuran 1 dus + 3 pcs (stok, mutasi, FIFO), pembelian parsial dengan refund per dus, retur pcs dari pembelian dus, scan barcode dus, larangan ubah konversi setelah dipakai, dan klien tanpa `unit_id` yang hasilnya identik dengan sekarang.
+Tes yang wajib ada sebelum B dirilis (semua sudah dicek di uji end-to-end pada salinan DB produksi, sebagian juga di vitest): penjualan campuran 1 dus + 3 pcs (stok, mutasi, FIFO), pembelian parsial dengan refund per dus, retur pcs dari pembelian dus, scan barcode dus, larangan ubah konversi setelah dipakai, dan klien tanpa `unit_id` yang hasilnya identik dengan sekarang.
 
 ## 9. Pertanyaan terbuka
 

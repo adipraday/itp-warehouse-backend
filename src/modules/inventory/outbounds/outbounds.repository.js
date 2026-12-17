@@ -80,11 +80,11 @@ export async function findAnyById(db, id) {
 
 export async function findDetails(db, transactionId) {
   const [rows] = await db.execute(
-    `SELECT d.id, d.item_id, i.sku, i.name, d.quantity, d.unit_price, d.total_price
+    `SELECT d.id, d.item_id, i.sku, i.name, d.unit_id, d.unit_name, d.conversion_factor, d.unit_quantity, d.quantity, d.unit_price, d.total_price
      FROM inventory_transaction_details d
      JOIN items i ON i.id = d.item_id
      WHERE d.transaction_id = ?
-     ORDER BY d.item_id ASC`,
+     ORDER BY d.item_id ASC, d.id ASC`,
     [transactionId]
   );
   return rows;
@@ -123,8 +123,9 @@ export async function insertHeader(connection, {
 export async function insertDetails(connection, transactionId, details) {
   for (const detail of details) {
     await connection.execute(
-      'INSERT INTO inventory_transaction_details (transaction_id, item_id, quantity, unit_price) VALUES (?, ?, ?, ?)',
-      [transactionId, detail.item_id, detail.quantity, detail.unit_price ?? 0]
+      `INSERT INTO inventory_transaction_details (transaction_id, item_id, unit_id, unit_name, conversion_factor, unit_quantity, quantity, unit_price)
+       VALUES (?, ?, ?, COALESCE(?, (SELECT unit FROM items WHERE id = ?)), ?, ?, ?, ?)`,
+      [transactionId, detail.item_id, detail.unit_id ?? null, detail.unit_name ?? null, detail.item_id, detail.conversion_factor ?? 1, detail.unit_quantity ?? detail.quantity, detail.quantity, detail.unit_price ?? 0]
     );
   }
 }

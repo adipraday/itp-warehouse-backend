@@ -1,15 +1,11 @@
 import { NotFoundError, ConflictError, BadRequestError } from '../../shared/errors/app-error.js';
-import { addQty, qtyEquals } from '../../shared/quantity.js';
 import { parsePagination } from '../../shared/utils/pagination.js';
 import { withTransaction } from '../../shared/database/transaction.js';
 import { withIdempotency } from '../../shared/idempotency/idempotency.guard.js';
-import { allocateFifo } from '../inventory/costing/fifo-allocator.js';
+import { stockOut } from '../inventory/stock-movements.js';
+import { resolveLineUnits, groupLinesByItem, splitCostOverLines } from '../items/item-units.resolver.js';
 import * as repository from './sales.repository.js';
 import * as outboundsRepository from '../inventory/outbounds/outbounds.repository.js';
-import * as stocksRepository from '../inventory/stocks/stocks.repository.js';
-import * as stockMutationsRepository from '../inventory/stock-mutations/stock-mutations.repository.js';
-import * as costLayersRepository from '../inventory/costing/cost-layers.repository.js';
-import * as costAllocationsRepository from '../inventory/costing/cost-allocations.repository.js';
 import * as warehousesRepository from '../warehouses/warehouses.repository.js';
 import * as contactsRepository from '../contacts/contacts.repository.js';
 import * as paymentsRepository from '../payments/payments.repository.js';
@@ -22,7 +18,9 @@ import { buildReceipt } from './sales.receipt.js';
 // Computed straight from the payload (not a DB round trip) — it's exactly
 // what insertDetails/computeAndStoreTotals will independently derive from the
 // rows they write moments later, so this is safe to validate against before
-// anything is even inserted.
+// anything is even inserted. A line's quantity is counted in its own unit and
+// unit_price is per that unit, so quantity x unit_price is the line amount
+// whatever the unit.
 function assertDiscountWithinSubtotal(payload) {
   const discountAmount = payload.discount_amount ?? 0;
   if (discountAmount === 0) return;
@@ -97,12 +95,13 @@ export async function createSale(pool, payload, userId = null, buIds = null) {
   await assertContactInScope(pool, payload.contact_id, buIds);
   await assertItemsInScope(pool, payload.details.map((d) => d.item_id), buIds);
   assertDiscountWithinSubtotal(payload);
+  const details = await resolveLineUnits(pool, payload.details);
   const taxRate = payload.tax_rate ?? 0;
   const discountAmount = payload.discount_amount ?? 0;
 
   const id = await withTransaction(pool, async (connection) => {
     const invoiceId = await repository.insertHeader(connection, payload, userId);
-    await repository.insertDetails(connection, invoiceId, payload.details);
+    await repository.insertDetails(connection, invoiceId, details);
     await repository.computeAndStoreTotals(connection, invoiceId, taxRate, discountAmount);
     return invoiceId;
   });
@@ -120,12 +119,13 @@ export async function updateSale(pool, id, payload, buIds = null) {
   await assertContactInScope(pool, payload.contact_id, buIds);
   await assertItemsInScope(pool, payload.details.map((d) => d.item_id), buIds);
   assertDiscountWithinSubtotal(payload);
+  const details = await resolveLineUnits(pool, payload.details);
   const taxRate = payload.tax_rate ?? 0;
   const discountAmount = payload.discount_amount ?? 0;
 
   await withTransaction(pool, async (connection) => {
     await repository.updateHeader(connection, id, payload);
-    await repository.replaceDetails(connection, id, payload.details);
+    await repository.replaceDetails(connection, id, details);
     await repository.computeAndStoreTotals(connection, id, taxRate, discountAmount);
   });
 
@@ -206,59 +206,31 @@ export async function completeSale(pool, id, { idempotencyKey, endpoint, body, t
       await outboundsRepository.insertDetails(
         connection,
         transactionId,
-        details.map((detail) => ({ item_id: detail.item_id, quantity: detail.quantity, unit_price: detail.unit_price }))
+        details.map((detail) => ({
+          item_id: detail.item_id,
+          unit_id: detail.unit_id ?? null,
+          unit_name: detail.unit_name ?? null,
+          conversion_factor: detail.conversion_factor ?? 1,
+          unit_quantity: detail.unit_quantity ?? detail.quantity,
+          quantity: detail.quantity,
+          unit_price: detail.unit_price
+        }))
       );
 
-      for (const detail of details) {
-        await stocksRepository.ensureRow(connection, sale.warehouse_id, detail.item_id);
-        const stockRow = await stocksRepository.lockRow(connection, sale.warehouse_id, detail.item_id);
-
-        if (stockRow.quantity < detail.quantity) {
-          throw new ConflictError('INSUFFICIENT_STOCK', `Insufficient stock for item ${detail.item_id}`);
-        }
-
-        const allocations = await allocateFifo(connection, {
+      // Stock leaves once per item; 1 DUS + 3 PCS of one item is one FIFO draw of 27, and its cost is
+      // shared back over the two lines by base quantity. unit_cost stays per BASE unit.
+      for (const group of groupLinesByItem(details)) {
+        const { totalCost } = await stockOut(connection, {
           warehouseId: sale.warehouse_id,
-          itemId: detail.item_id,
-          quantityNeeded: detail.quantity
+          itemId: group.item_id,
+          quantity: group.quantity,
+          source: { source_type: 'INVENTORY_TRANSACTION', source_id: transactionId, inventory_transaction_id: transactionId }
         });
 
-        const totalCost = allocations
-          .reduce((sum, allocation) => sum + allocation.quantity * Number(allocation.unitCost), 0)
-          .toFixed(2);
-
-        const mutationId = await stockMutationsRepository.create(connection, {
-          warehouse_id: sale.warehouse_id,
-          item_id: detail.item_id,
-          type: 'OUT',
-          direction: 'OUT',
-          quantity: detail.quantity,
-          total_cost: totalCost,
-          source_type: 'INVENTORY_TRANSACTION',
-          source_id: transactionId,
-          inventory_transaction_id: transactionId
-        });
-
-        let allocatedTotal = 0;
-        for (const allocation of allocations) {
-          await costLayersRepository.consume(connection, allocation.costLayerId, allocation.quantity);
-          await costAllocationsRepository.create(connection, {
-            consumption_mutation_id: mutationId,
-            cost_layer_id: allocation.costLayerId,
-            quantity: allocation.quantity,
-            unit_cost: allocation.unitCost
-          });
-          allocatedTotal = addQty(allocatedTotal, allocation.quantity);
+        for (const { line, costAmount } of splitCostOverLines(totalCost, group.lines, group.quantity)) {
+          const unitCost = (costAmount / Number(line.quantity)).toFixed(2);
+          await repository.setDetailCost(connection, line.id, { unit_cost: unitCost, cost_amount: costAmount.toFixed(2) });
         }
-
-        if (!qtyEquals(allocatedTotal, detail.quantity)) {
-          throw new ConflictError('FIFO_ALLOCATION_MISMATCH', 'FIFO allocation quantity does not match mutation quantity');
-        }
-
-        await stocksRepository.decrement(connection, sale.warehouse_id, detail.item_id, detail.quantity);
-
-        const unitCost = (Number(totalCost) / detail.quantity).toFixed(2);
-        await repository.setDetailCost(connection, detail.id, { unit_cost: unitCost, cost_amount: totalCost });
       }
 
       await outboundsRepository.markCompleted(connection, transactionId, userId);

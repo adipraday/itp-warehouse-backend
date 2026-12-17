@@ -67,11 +67,11 @@ export async function findByIdForUpdate(connection, id) {
 
 export async function findDetails(db, transferId) {
   const [rows] = await db.execute(
-    `SELECT d.id, d.item_id, i.sku, i.name, d.quantity
+    `SELECT d.id, d.item_id, i.sku, i.name, d.unit_id, d.unit_name, d.conversion_factor, d.unit_quantity, d.quantity
      FROM stock_transfer_details d
      JOIN items i ON i.id = d.item_id
      WHERE d.transfer_id = ?
-     ORDER BY d.item_id ASC`,
+     ORDER BY d.item_id ASC, d.id ASC`,
     [transferId]
   );
   return rows;
@@ -118,11 +118,11 @@ export async function insertHeader(connection, {
 
 export async function insertDetails(connection, transferId, details) {
   for (const detail of details) {
-    await connection.execute('INSERT INTO stock_transfer_details (transfer_id, item_id, quantity) VALUES (?, ?, ?)', [
-      transferId,
-      detail.item_id,
-      detail.quantity
-    ]);
+    await connection.execute(
+      `INSERT INTO stock_transfer_details (transfer_id, item_id, unit_id, unit_name, conversion_factor, unit_quantity, quantity)
+       VALUES (?, ?, ?, COALESCE(?, (SELECT unit FROM items WHERE id = ?)), ?, ?, ?)`,
+      [transferId, detail.item_id, detail.unit_id ?? null, detail.unit_name ?? null, detail.item_id, detail.conversion_factor ?? 1, detail.unit_quantity ?? detail.quantity, detail.quantity]
+    );
   }
 }
 

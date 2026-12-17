@@ -18,7 +18,10 @@ import {
   exportItemsSchema,
   listItemStocksSchema,
   itemCostSchema,
-  itemCostHistorySchema
+  itemCostHistorySchema,
+  createItemUnitSchema,
+  updateItemUnitSchema,
+  deleteItemUnitSchema
 } from './items.schema.js';
 
 // 'items' has no DOC_WAREHOUSE_SQL entry, so this only ever validates an
@@ -128,6 +131,27 @@ export async function itemsRoutes(app) {
 
   app.delete('/:id', { onRequest: guard('items', 'write'), schema: deleteItemSchema }, async (request) => {
     return service.deleteItem(app.db, request.params.id, request.userContext?.buIds, request.userContext?.userId);
+  });
+
+  // Extra units (DUS, PAK, ...) of an item — docs/desain-multi-satuan.md.
+  app.post('/:id/units', { onRequest: guard('items', 'write'), schema: createItemUnitSchema }, async (request, reply) => {
+    const result = await service.createItemUnit(
+      app.db,
+      request.params.id,
+      request.body,
+      request.userContext?.buIds,
+      request.userContext?.userId
+    );
+    reply.status(201);
+    return result;
+  });
+
+  app.put('/:id/units/:unitId', { onRequest: guard('items', 'write'), schema: updateItemUnitSchema }, async (request) => {
+    return service.updateItemUnit(app.db, request.params.id, request.params.unitId, request.body, request.userContext?.buIds);
+  });
+
+  app.delete('/:id/units/:unitId', { onRequest: guard('items', 'write'), schema: deleteItemUnitSchema }, async (request) => {
+    return service.deleteItemUnit(app.db, request.params.id, request.params.unitId, request.userContext?.buIds);
   });
 
   app.get('/:id/stocks', { schema: listItemStocksSchema }, async (request) => {

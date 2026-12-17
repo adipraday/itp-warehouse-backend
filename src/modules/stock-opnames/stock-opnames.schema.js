@@ -3,9 +3,9 @@ const detailProperties = {
   item_id: { type: 'integer' },
   sku: { type: 'string' },
   name: { type: 'string' },
-  system_qty: { type: 'integer' },
-  physical_qty: { type: 'integer' },
-  difference: { type: 'integer' },
+  system_qty: { type: 'number' },
+  physical_qty: { type: 'number' },
+  difference: { type: 'number' },
   notes: { type: ['string', 'null'] }
 };
 
