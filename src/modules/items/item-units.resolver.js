@@ -107,3 +107,37 @@ export function splitCostOverLines(totalCost, lines, groupQuantity) {
     return { line, costAmount: amount };
   });
 }
+
+// "5 DUS 10 PCS" for 130 PCS with a DUS of 24: whole units from the largest down, the rest in the base
+// unit. null when the item has no extra units (the plain quantity says it all), or for 0 / negative.
+export function quantityBreakdown(quantity, baseUnit, units) {
+  const total = roundQty(quantity);
+  if (!units?.length || !(total > 0)) return null;
+  const parts = [];
+  let rest = total;
+  for (const unit of [...units].sort((a, b) => Number(b.conversion_factor) - Number(a.conversion_factor))) {
+    const factor = Number(unit.conversion_factor);
+    const count = Math.floor(roundQty(rest / factor) + 1e-9);
+    if (count > 0) {
+      parts.push(`${count} ${unit.name}`);
+      rest = roundQty(rest - count * factor);
+    }
+  }
+  if (rest > 0 || parts.length === 0) parts.push(`${rest} ${baseUnit}`);
+  return parts.join(' ');
+}
+
+// Adds quantity_breakdown to stock rows ({ item_id, unit, quantity }).
+export async function withQuantityBreakdown(db, rows) {
+  if (!rows.length) return rows;
+  const itemIds = [...new Set(rows.map((row) => Number(row.item_id)))];
+  const units = await unitsRepository.findActiveByItemIds(db, itemIds);
+  return rows.map((row) => ({
+    ...row,
+    quantity_breakdown: quantityBreakdown(
+      row.quantity,
+      row.unit,
+      units.filter((unit) => Number(unit.item_id) === Number(row.item_id))
+    )
+  }));
+}

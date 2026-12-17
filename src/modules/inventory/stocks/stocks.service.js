@@ -3,6 +3,7 @@ import * as repository from './stocks.repository.js';
 import { buildFileBuffer } from '../../items/items-export.file.js';
 import { buildPdfTable } from '../../../shared/export/pdf-table.js';
 import * as warehousesRepository from '../../warehouses/warehouses.repository.js';
+import { withQuantityBreakdown } from '../../items/item-units.resolver.js';
 
 export async function listStocks(db, query, buIds = null, assignedWarehouseIds = null) {
   const { page, per_page, offset } = parsePagination(query);
@@ -18,7 +19,7 @@ export async function listStocks(db, query, buIds = null, assignedWarehouseIds =
     repository.findAll(db, { ...filter, limit: per_page, offset }),
     repository.count(db, filter)
   ]);
-  return { data, meta: { page, per_page, total } };
+  return { data: await withQuantityBreakdown(db, data), meta: { page, per_page, total } };
 }
 
 export async function listLowStock(db, query, buIds = null, assignedWarehouseIds = null) {
@@ -28,7 +29,7 @@ export async function listLowStock(db, query, buIds = null, assignedWarehouseIds
     repository.findLowStock(db, { warehouseId, buIds, assignedWarehouseIds, limit: per_page, offset }),
     repository.countLowStock(db, { warehouseId, buIds, assignedWarehouseIds })
   ]);
-  return { data, meta: { page, per_page, total } };
+  return { data: await withQuantityBreakdown(db, data), meta: { page, per_page, total } };
 }
 
 export async function listOutOfStock(db, query, buIds = null, assignedWarehouseIds = null) {
@@ -38,7 +39,7 @@ export async function listOutOfStock(db, query, buIds = null, assignedWarehouseI
     repository.findOutOfStock(db, { warehouseId, buIds, assignedWarehouseIds, limit: per_page, offset }),
     repository.countOutOfStock(db, { warehouseId, buIds, assignedWarehouseIds })
   ]);
-  return { data, meta: { page, per_page, total } };
+  return { data: await withQuantityBreakdown(db, data), meta: { page, per_page, total } };
 }
 
 const EXPORT_HEADERS = ['warehouse_code', 'warehouse_name', 'sku', 'item_name', 'unit', 'quantity', 'min_stock', 'status'];

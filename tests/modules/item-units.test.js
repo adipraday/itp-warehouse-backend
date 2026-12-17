@@ -173,3 +173,19 @@ describe('items.service units', () => {
     expect(result.data).toMatchObject({ id: 1, scanned_unit: { id: 9, name: 'DUS' }, units: [{ id: 9 }], allow_decimal: false });
   });
 });
+
+describe('quantityBreakdown', () => {
+  const units = [
+    { name: 'PAK', conversion_factor: '6.0000' },
+    { name: 'DUS', conversion_factor: '24.0000' }
+  ];
+
+  it('splits from the largest unit down and keeps the rest in the base unit', async () => {
+    const { quantityBreakdown } = await import('../../src/modules/items/item-units.resolver.js');
+    expect(quantityBreakdown(130, 'PCS', units)).toBe('5 DUS 1 PAK 4 PCS');
+    expect(quantityBreakdown(48, 'PCS', units)).toBe('2 DUS');
+    expect(quantityBreakdown(5, 'PCS', units)).toBe('5 PCS');
+    expect(quantityBreakdown(0, 'PCS', units)).toBeNull();
+    expect(quantityBreakdown(130, 'PCS', [])).toBeNull();
+  });
+});

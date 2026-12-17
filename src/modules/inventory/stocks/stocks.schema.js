@@ -9,6 +9,8 @@ const stockProperties = {
   unit: { type: 'string' },
   min_stock: { type: 'number' },
   quantity: { type: 'number' },
+  // "5 DUS 10 PCS" when the item has extra units, otherwise null. quantity stays in the base unit.
+  quantity_breakdown: { type: ['string', 'null'] },
   updated_at: { type: 'string' }
 };
 
