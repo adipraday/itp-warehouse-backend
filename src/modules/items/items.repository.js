@@ -186,7 +186,7 @@ export async function costSummary(db, itemId, warehouseId) {
   const [rows] = await db.execute(
     `SELECT
        COALESCE(SUM(quantity_remaining), 0) AS quantity_remaining,
-       COALESCE(SUM(quantity_remaining * unit_cost), 0) AS total_value
+       ROUND(COALESCE(SUM(quantity_remaining * unit_cost), 0), 2) AS total_value
      FROM inventory_cost_layers
      WHERE item_id = ? AND warehouse_id = ? AND quantity_remaining > 0`,
     [itemId, warehouseId]

@@ -45,7 +45,7 @@ export async function stockSummary(db, warehouseId, buIds = null, assignedWareho
     layerParams.push(...layerWh.params);
   }
   const [valueRows] = await db.execute(
-    `SELECT COALESCE(SUM(quantity_remaining * unit_cost), 0) AS total_value
+    `SELECT ROUND(COALESCE(SUM(quantity_remaining * unit_cost), 0), 2) AS total_value
      FROM inventory_cost_layers WHERE ${layerConditions.join(' AND ')}`,
     layerParams
   );

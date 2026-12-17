@@ -1,4 +1,5 @@
 import { NotFoundError, ConflictError, BadRequestError } from '../../../shared/errors/app-error.js';
+import { addQty, qtyEquals } from '../../../shared/quantity.js';
 import { parsePagination } from '../../../shared/utils/pagination.js';
 import { withTransaction } from '../../../shared/database/transaction.js';
 import { withIdempotency } from '../../../shared/idempotency/idempotency.guard.js';
@@ -155,10 +156,10 @@ export async function completeOutbound(pool, id, { idempotencyKey, endpoint, bod
             quantity: allocation.quantity,
             unit_cost: allocation.unitCost
           });
-          allocatedTotal += allocation.quantity;
+          allocatedTotal = addQty(allocatedTotal, allocation.quantity);
         }
 
-        if (allocatedTotal !== detail.quantity) {
+        if (!qtyEquals(allocatedTotal, detail.quantity)) {
           throw new ConflictError('FIFO_ALLOCATION_MISMATCH', 'FIFO allocation quantity does not match mutation quantity');
         }
 

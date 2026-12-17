@@ -1,4 +1,5 @@
 import { NotFoundError, ConflictError, BadRequestError } from '../../shared/errors/app-error.js';
+import { addQty, qtyEquals, subQty } from '../../shared/quantity.js';
 import { parsePagination } from '../../shared/utils/pagination.js';
 import { withTransaction } from '../../shared/database/transaction.js';
 import { withIdempotency } from '../../shared/idempotency/idempotency.guard.js';
@@ -74,7 +75,7 @@ async function assertOriginAndBuildDetails(db, { type, original_invoice_id, orig
       ? await repository.sumReturnedQuantityForInvoice(db, original_invoice_id, detail.item_id)
       : await repository.sumReturnedQuantityForTransaction(db, original_inventory_transaction_id, detail.item_id);
 
-    const eligible = originLine.quantity - alreadyReturned;
+    const eligible = subQty(originLine.quantity, alreadyReturned);
     if (detail.quantity > eligible) {
       throw new ConflictError(
         'RETURN_QUANTITY_EXCEEDS_ELIGIBLE',
@@ -306,10 +307,10 @@ async function completeCustomerReturn(connection, itemReturn, details, userId) {
         quantity: allocation.quantity,
         unit_cost: allocation.unitCost
       });
-      allocatedTotal += allocation.quantity;
+      allocatedTotal = addQty(allocatedTotal, allocation.quantity);
     }
 
-    if (allocatedTotal !== line.quantity) {
+    if (!qtyEquals(allocatedTotal, line.quantity)) {
       throw new ConflictError('FIFO_ALLOCATION_MISMATCH', 'FIFO allocation quantity does not match mutation quantity');
     }
 
@@ -361,10 +362,10 @@ async function completeSupplierReturn(connection, itemReturn, details) {
         quantity: allocation.quantity,
         unit_cost: allocation.unitCost
       });
-      allocatedTotal += allocation.quantity;
+      allocatedTotal = addQty(allocatedTotal, allocation.quantity);
     }
 
-    if (allocatedTotal !== detail.quantity) {
+    if (!qtyEquals(allocatedTotal, detail.quantity)) {
       throw new ConflictError('FIFO_ALLOCATION_MISMATCH', 'FIFO allocation quantity does not match mutation quantity');
     }
 

@@ -230,7 +230,7 @@ export async function updateHeader(
 // For an untouched purchase closed_quantity is 0, so this equals the plain sum it always was.
 export async function computeAndStoreTotals(connection, invoiceId, taxRate) {
   const [rows] = await connection.execute(
-    'SELECT COALESCE(SUM((quantity - closed_quantity) * unit_price), 0) AS subtotal FROM invoice_details WHERE invoice_id = ?',
+    'SELECT ROUND(COALESCE(SUM((quantity - closed_quantity) * unit_price), 0), 2) AS subtotal FROM invoice_details WHERE invoice_id = ?',
     [invoiceId]
   );
   const subtotal = Number(rows[0].subtotal ?? 0);

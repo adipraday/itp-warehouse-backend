@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AppError, NotFoundError, ConflictError, BadRequestError } from '../../shared/errors/app-error.js';
+import { addQty, subQty } from '../../shared/quantity.js';
 import { parsePagination } from '../../shared/utils/pagination.js';
 import { withTransaction } from '../../shared/database/transaction.js';
 import { withIdempotency } from '../../shared/idempotency/idempotency.guard.js';
@@ -178,7 +179,7 @@ export async function submitPurchase(pool, id, userId = null) {
 
 // Everything still to arrive (not received, not closed out) on one line.
 function remainingOf(detail) {
-  return Number(detail.quantity) - Number(detail.closed_quantity) - Number(detail.received_quantity);
+  return subQty(subQty(detail.quantity, detail.closed_quantity), detail.received_quantity);
 }
 
 // Turns the part that will never arrive into closed quantity, then re-prices the purchase from what
@@ -348,7 +349,7 @@ export async function receivePurchase(pool, id, options) {
 
         await stocksRepository.increment(connection, purchase.warehouse_id, detail.item_id, quantity);
         await repository.addReceivedQuantity(connection, detail.id, quantity);
-        detail.received_quantity = Number(detail.received_quantity) + quantity;
+        detail.received_quantity = addQty(detail.received_quantity, quantity);
       }
 
       await inboundsRepository.markCompleted(connection, transactionId, userId);

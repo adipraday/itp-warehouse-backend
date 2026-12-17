@@ -123,7 +123,7 @@ export async function summary(db, { warehouseId, from, to, buIds, assignedWareho
 
   const [rows] = await db.execute(
     `SELECT COALESCE(SUM(quantity_remaining), 0) AS quantity_remaining,
-            COALESCE(SUM(quantity_remaining * unit_cost), 0) AS total_value
+            ROUND(COALESCE(SUM(quantity_remaining * unit_cost), 0), 2) AS total_value
      FROM inventory_cost_layers
      WHERE ${conditions.join(' AND ')}`,
     params
