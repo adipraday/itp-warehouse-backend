@@ -96,7 +96,7 @@ export async function stockHealthByWarehouse(db, { buIds, assignedWarehouseIds }
 export async function stockValueByWarehouse(db, { buIds, assignedWarehouseIds }) {
   const scope = scopeConditions('warehouse_id', buIds, assignedWarehouseIds);
   const [rows] = await db.execute(
-    `SELECT warehouse_id, COALESCE(SUM(quantity_remaining * unit_cost), 0) AS stock_value
+    `SELECT warehouse_id, ROUND(COALESCE(SUM(quantity_remaining * unit_cost), 0), 2) AS stock_value
      FROM inventory_cost_layers
      WHERE quantity_remaining > 0 ${scope.conditions.length ? `AND ${scope.conditions.join(' AND ')}` : ''}
      GROUP BY warehouse_id`,

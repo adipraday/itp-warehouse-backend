@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { AppError, NotFoundError, ConflictError, BadRequestError } from '../../shared/errors/app-error.js';
+import { addQty, subQty } from '../../shared/quantity.js';
 import { parsePagination } from '../../shared/utils/pagination.js';
 import { withTransaction } from '../../shared/database/transaction.js';
 import { withIdempotency } from '../../shared/idempotency/idempotency.guard.js';
 import * as repository from './purchases.repository.js';
 import * as invoicesRepository from '../invoices/invoices.repository.js';
 import * as inboundsRepository from '../inventory/inbounds/inbounds.repository.js';
-import * as stocksRepository from '../inventory/stocks/stocks.repository.js';
-import * as stockMutationsRepository from '../inventory/stock-mutations/stock-mutations.repository.js';
-import * as costLayersRepository from '../inventory/costing/cost-layers.repository.js';
+import { stockIn, baseUnitCost } from '../inventory/stock-movements.js';
+import { resolveLineUnits, groupLinesByItem, assertWholeBaseQuantities } from '../items/item-units.resolver.js';
 import * as warehousesRepository from '../warehouses/warehouses.repository.js';
 import { assertItemsInScope, assertContactInScope } from '../../shared/auth/master-data-scope.js';
 import { notifyStakeholders, notifyUsers } from '../../shared/notifications/push.js';
@@ -97,11 +97,12 @@ export async function createPurchase(pool, payload, userId = null, buIds = null)
   await assertReversalTarget(pool, payload.reversal_of_invoice_id, payload.reversal_reason);
   await assertContactInScope(pool, payload.contact_id, buIds);
   await assertItemsInScope(pool, payload.details.map((d) => d.item_id), buIds);
+  const details = await resolveLineUnits(pool, payload.details);
   const taxRate = payload.tax_rate ?? 0;
 
   const id = await withTransaction(pool, async (connection) => {
     const invoiceId = await repository.insertHeader(connection, { ...payload, tax_rate: taxRate }, userId);
-    await repository.insertDetails(connection, invoiceId, payload.details);
+    await repository.insertDetails(connection, invoiceId, details);
     await repository.computeAndStoreTotals(connection, invoiceId, taxRate);
     return invoiceId;
   });
@@ -116,11 +117,12 @@ export async function updatePurchase(pool, id, payload, buIds = null) {
   assertEditable(existing, Number(existing.paid_amount));
   await assertContactInScope(pool, payload.contact_id, buIds);
   await assertItemsInScope(pool, payload.details.map((d) => d.item_id), buIds);
+  const details = await resolveLineUnits(pool, payload.details);
   const taxRate = payload.tax_rate ?? 0;
 
   await withTransaction(pool, async (connection) => {
     await repository.updateHeader(connection, id, { ...payload, tax_rate: taxRate });
-    await repository.replaceDetails(connection, id, payload.details);
+    await repository.replaceDetails(connection, id, details);
     await repository.computeAndStoreTotals(connection, id, taxRate);
   });
 
@@ -176,9 +178,30 @@ export async function submitPurchase(pool, id, userId = null) {
   return { data: submitted };
 }
 
-// Everything still to arrive (not received, not closed out) on one line.
+// Everything still to arrive (not received, not closed out) on one line, in base units.
 function remainingOf(detail) {
-  return Number(detail.quantity) - Number(detail.closed_quantity) - Number(detail.received_quantity);
+  return subQty(subQty(detail.quantity, detail.closed_quantity), detail.received_quantity);
+}
+
+// The inbound line for `quantity` base units received against a purchase line. A whole number of the
+// purchase's own unit is recorded in that unit (2 DUS at the DUS price); a part of one (30 PCS of a
+// 24-PCS DUS line) is recorded in base units at the per-base price. The FIFO layer gets the exact
+// per-base cost either way (baseUnitCost).
+function receiptLine(detail, quantity) {
+  const factor = Number(detail.conversion_factor ?? 1);
+  const units = quantity / factor;
+  if (factor === 1 || Number.isInteger(units)) {
+    return {
+      item_id: detail.item_id,
+      unit_id: factor === 1 ? null : detail.unit_id,
+      unit_name: factor === 1 ? null : detail.unit_name,
+      conversion_factor: factor,
+      unit_quantity: units,
+      quantity,
+      unit_price: detail.unit_price
+    };
+  }
+  return { item_id: detail.item_id, quantity, unit_price: (Number(detail.unit_price) / factor).toFixed(2) };
 }
 
 // Turns the part that will never arrive into closed quantity, then re-prices the purchase from what
@@ -266,30 +289,51 @@ export async function receivePurchase(pool, id, options) {
         );
       }
 
+      // Received quantities are in BASE units and keyed by purchase line. A line is picked by detail_id,
+      // or by item_id when the item sits on only one line of the purchase (as before units existed).
       const details = await repository.findDetailsForUpdate(connection, id);
       const received = new Map();
       if (lines == null) {
-        for (const detail of details) received.set(detail.item_id, remainingOf(detail));
+        for (const detail of details) received.set(detail.id, remainingOf(detail));
       } else {
         for (const line of lines) {
-          const detail = details.find((d) => d.item_id === line.item_id);
-          if (!detail) {
-            throw new BadRequestError('ITEM_NOT_ON_PURCHASE', `Item ${line.item_id} is not on this purchase`);
+          const candidates =
+            line.detail_id != null
+              ? details.filter((d) => Number(d.id) === Number(line.detail_id) && (line.item_id == null || d.item_id === line.item_id))
+              : details.filter((d) => d.item_id === line.item_id);
+          if (candidates.length === 0) {
+            throw new BadRequestError(
+              'ITEM_NOT_ON_PURCHASE',
+              line.detail_id != null
+                ? `Line ${line.detail_id} is not on this purchase`
+                : `Item ${line.item_id} is not on this purchase`
+            );
           }
-          if (received.has(line.item_id)) {
-            throw new BadRequestError('DUPLICATE_ITEM', `Item ${line.item_id} appears more than once`);
+          if (candidates.length > 1) {
+            throw new BadRequestError(
+              'AMBIGUOUS_ITEM',
+              `Item ${line.item_id} is on several lines of this purchase (different units); send detail_id`
+            );
+          }
+          const detail = candidates[0];
+          if (received.has(detail.id)) {
+            throw new BadRequestError('DUPLICATE_ITEM', `Item ${detail.item_id} appears more than once`);
           }
           if (line.quantity > remainingOf(detail)) {
             throw new ConflictError(
               'RECEIVED_QUANTITY_EXCEEDS_ORDERED',
-              `Item ${line.item_id}: received quantity exceeds the outstanding quantity of ${remainingOf(detail)}`
+              `Item ${detail.item_id}: received quantity exceeds the outstanding quantity of ${remainingOf(detail)}`
             );
           }
-          received.set(line.item_id, line.quantity);
+          received.set(detail.id, line.quantity);
         }
+        await assertWholeBaseQuantities(
+          pool,
+          details.filter((d) => received.has(d.id)).map((d) => ({ item_id: d.item_id, quantity: received.get(d.id) }))
+        );
       }
 
-      const receivedDetails = details.filter((d) => (received.get(d.item_id) ?? 0) > 0);
+      const receivedDetails = details.filter((d) => (received.get(d.id) ?? 0) > 0);
       if (receivedDetails.length === 0) {
         throw new BadRequestError(
           'NOTHING_RECEIVED',
@@ -297,7 +341,7 @@ export async function receivePurchase(pool, id, options) {
         );
       }
 
-      const outstandingAfter = details.reduce((sum, d) => sum + remainingOf(d) - (received.get(d.item_id) ?? 0), 0);
+      const outstandingAfter = details.reduce((sum, d) => addQty(sum, subQty(remainingOf(d), received.get(d.id) ?? 0)), 0);
       const hasShortfall = outstandingAfter > 0;
       if (hasShortfall && !shortfallAction) {
         throw new BadRequestError(
@@ -312,43 +356,48 @@ export async function receivePurchase(pool, id, options) {
         transaction_date: purchase.invoice_date,
         notes: `Purchase ${purchase.invoice_number}`
       }, userId);
-      await inboundsRepository.insertDetails(
-        connection,
-        transactionId,
-        receivedDetails.map((d) => ({ item_id: d.item_id, quantity: received.get(d.item_id), unit_price: d.unit_price }))
-      );
+      const inboundLines = receivedDetails.map((d) => receiptLine(d, received.get(d.id)));
+      // A partial DUS recorded in PCS can land next to a PCS line of the same item; merge those so the
+      // inbound keeps one line per item and unit.
+      const mergedInbound = [];
+      for (const line of inboundLines) {
+        const twin = mergedInbound.find((l) => l.item_id === line.item_id && (l.unit_id ?? null) === (line.unit_id ?? null));
+        if (twin && Number(twin.unit_price) === Number(line.unit_price)) {
+          // Only two base-unit lines can meet here (a unit line is unique per purchase line), so the
+          // unit quantity is the base quantity.
+          twin.quantity = addQty(twin.quantity, line.quantity);
+          twin.unit_quantity = twin.quantity;
+        } else if (twin) {
+          throw new BadRequestError(
+            'RECEIPT_LINES_CONFLICT',
+            `Item ${line.item_id}: receive whole units of each purchase line, or the same per-unit price, in one receipt`
+          );
+        } else {
+          mergedInbound.push({ ...line });
+        }
+      }
+      await inboundsRepository.insertDetails(connection, transactionId, mergedInbound);
+
+      const receivedLines = receivedDetails.map((d) => ({ ...d, received: received.get(d.id) }));
+      for (const group of groupLinesByItem(receivedLines.map((line) => ({ ...line, quantity: line.received })))) {
+        await stockIn(connection, {
+          warehouseId: purchase.warehouse_id,
+          itemId: group.item_id,
+          layers: group.lines.map((line) => ({
+            quantity: line.quantity,
+            unitCost: baseUnitCost(line.unit_price, line.conversion_factor)
+          })),
+          totalCost: group.lines
+            .reduce((sum, line) => sum + (Number(line.quantity) / Number(line.conversion_factor ?? 1)) * Number(line.unit_price), 0)
+            .toFixed(2),
+          source: { source_type: 'INVENTORY_TRANSACTION', source_id: transactionId, inventory_transaction_id: transactionId }
+        });
+      }
 
       for (const detail of receivedDetails) {
-        const quantity = received.get(detail.item_id);
-        await stocksRepository.ensureRow(connection, purchase.warehouse_id, detail.item_id);
-        await stocksRepository.lockRow(connection, purchase.warehouse_id, detail.item_id);
-
-        const totalCost = (quantity * Number(detail.unit_price)).toFixed(2);
-
-        const mutationId = await stockMutationsRepository.create(connection, {
-          warehouse_id: purchase.warehouse_id,
-          item_id: detail.item_id,
-          type: 'IN',
-          direction: 'IN',
-          quantity,
-          total_cost: totalCost,
-          source_type: 'INVENTORY_TRANSACTION',
-          source_id: transactionId,
-          inventory_transaction_id: transactionId
-        });
-
-        await costLayersRepository.create(connection, {
-          warehouse_id: purchase.warehouse_id,
-          item_id: detail.item_id,
-          source_stock_mutation_id: mutationId,
-          quantity_received: quantity,
-          quantity_remaining: quantity,
-          unit_cost: detail.unit_price
-        });
-
-        await stocksRepository.increment(connection, purchase.warehouse_id, detail.item_id, quantity);
+        const quantity = received.get(detail.id);
         await repository.addReceivedQuantity(connection, detail.id, quantity);
-        detail.received_quantity = Number(detail.received_quantity) + quantity;
+        detail.received_quantity = addQty(detail.received_quantity, quantity);
       }
 
       await inboundsRepository.markCompleted(connection, transactionId, userId);
@@ -366,7 +415,7 @@ export async function receivePurchase(pool, id, options) {
 
       headerForNotify = purchase;
       receiptSummary = {
-        received: receivedDetails.reduce((sum, d) => sum + received.get(d.item_id), 0),
+        received: receivedDetails.reduce((sum, d) => addQty(sum, received.get(d.id)), 0),
         outstanding: outstandingAfter,
         shortfallAction: hasShortfall ? shortfallAction : null
       };

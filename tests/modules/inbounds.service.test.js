@@ -43,7 +43,10 @@ describe('inbounds.service', () => {
     const result = await service.createInbound(fakePool, payload);
 
     expect(repository.insertHeader).toHaveBeenCalledWith(expect.anything(), payload, null);
-    expect(repository.insertDetails).toHaveBeenCalledWith(expect.anything(), 1, payload.details);
+    // Lines are stored with their unit snapshot; a line without unit_id is the base unit.
+    expect(repository.insertDetails).toHaveBeenCalledWith(expect.anything(), 1, [
+      { item_id: 1, quantity: 10, unit_id: null, unit_name: null, conversion_factor: 1, unit_quantity: 10 }
+    ]);
     expect(result).toEqual({ data: { id: 1, transaction_number: 'IN-000001' } });
   });
 

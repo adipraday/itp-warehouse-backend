@@ -3,6 +3,7 @@ import * as repository from './stocks.repository.js';
 import { buildFileBuffer } from '../../items/items-export.file.js';
 import { buildPdfTable } from '../../../shared/export/pdf-table.js';
 import * as warehousesRepository from '../../warehouses/warehouses.repository.js';
+import { withQuantityBreakdown } from '../../items/item-units.resolver.js';
 
 export async function listStocks(db, query, buIds = null, assignedWarehouseIds = null) {
   const { page, per_page, offset } = parsePagination(query);
@@ -18,7 +19,7 @@ export async function listStocks(db, query, buIds = null, assignedWarehouseIds =
     repository.findAll(db, { ...filter, limit: per_page, offset }),
     repository.count(db, filter)
   ]);
-  return { data, meta: { page, per_page, total } };
+  return { data: await withQuantityBreakdown(db, data), meta: { page, per_page, total } };
 }
 
 export async function listLowStock(db, query, buIds = null, assignedWarehouseIds = null) {
@@ -28,7 +29,7 @@ export async function listLowStock(db, query, buIds = null, assignedWarehouseIds
     repository.findLowStock(db, { warehouseId, buIds, assignedWarehouseIds, limit: per_page, offset }),
     repository.countLowStock(db, { warehouseId, buIds, assignedWarehouseIds })
   ]);
-  return { data, meta: { page, per_page, total } };
+  return { data: await withQuantityBreakdown(db, data), meta: { page, per_page, total } };
 }
 
 export async function listOutOfStock(db, query, buIds = null, assignedWarehouseIds = null) {
@@ -38,10 +39,12 @@ export async function listOutOfStock(db, query, buIds = null, assignedWarehouseI
     repository.findOutOfStock(db, { warehouseId, buIds, assignedWarehouseIds, limit: per_page, offset }),
     repository.countOutOfStock(db, { warehouseId, buIds, assignedWarehouseIds })
   ]);
-  return { data, meta: { page, per_page, total } };
+  return { data: await withQuantityBreakdown(db, data), meta: { page, per_page, total } };
 }
 
-const EXPORT_HEADERS = ['warehouse_code', 'warehouse_name', 'sku', 'item_name', 'unit', 'quantity', 'min_stock', 'status'];
+// quantity stays in the base unit (sortable, summable); quantity_breakdown repeats it in the item's
+// bigger units ("5 DUS 1 PAK 4 PCS"), empty for items without extra units.
+const EXPORT_HEADERS = ['warehouse_code', 'warehouse_name', 'sku', 'item_name', 'unit', 'quantity', 'quantity_breakdown', 'min_stock', 'status'];
 
 export function stockStatusLabel({ quantity, min_stock }) {
   if (Number(quantity) <= 0) return 'Out of Stock';
@@ -50,7 +53,7 @@ export function stockStatusLabel({ quantity, min_stock }) {
 }
 
 export async function exportStocks(db, { status = 'all', warehouseId = null, format = 'csv', buIds = null, assignedWarehouseIds = null }) {
-  const rows = await repository.findAllForExport(db, { status, warehouseId, buIds, assignedWarehouseIds });
+  const rows = await withQuantityBreakdown(db, await repository.findAllForExport(db, { status, warehouseId, buIds, assignedWarehouseIds }));
   const data = rows.map((row) => ({
     warehouse_code: row.warehouse_code,
     warehouse_name: row.warehouse_name,
@@ -58,6 +61,7 @@ export async function exportStocks(db, { status = 'all', warehouseId = null, for
     item_name: row.item_name,
     unit: row.unit,
     quantity: row.quantity,
+    quantity_breakdown: row.quantity_breakdown ?? '',
     min_stock: row.min_stock,
     status: stockStatusLabel(row)
   }));
@@ -87,9 +91,10 @@ async function buildStockPdf(db, { data, status, warehouseId }) {
     columns: [
       { key: 'warehouse_code', label: 'Warehouse', width: 1.2 },
       { key: 'sku', label: 'SKU', width: 1.4 },
-      { key: 'item_name', label: 'Nama Item', width: 3.4 },
+      { key: 'item_name', label: 'Nama Item', width: 2.8 },
       { key: 'unit', label: 'Satuan', width: 0.9 },
       { key: 'quantity', label: 'Qty', width: 0.9, align: 'right' },
+      { key: 'quantity_breakdown', label: 'Rincian', width: 1.6 },
       { key: 'min_stock', label: 'Min', width: 0.9, align: 'right' },
       { key: 'status', label: 'Status', width: 1.3, color: (row) => STATUS_COLORS[row.status] }
     ],

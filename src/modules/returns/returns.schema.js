@@ -3,7 +3,13 @@ const detailProperties = {
   item_id: { type: 'integer' },
   sku: { type: 'string' },
   name: { type: 'string' },
-  quantity: { type: 'integer' },
+  // Unit the line was entered in (null = the item's base unit) and how much of it; quantity is always
+  // the base quantity that moved stock. See docs/desain-multi-satuan.md.
+  unit_id: { type: ['integer', 'null'] },
+  unit_name: { type: ['string', 'null'] },
+  conversion_factor: { type: 'number' },
+  unit_quantity: { type: 'number' },
+  quantity: { type: 'number' },
   condition: { type: 'string' },
   action: { type: 'string' },
   unit_cost: { type: 'string' },
@@ -93,7 +99,9 @@ const detailItem = {
   additionalProperties: false,
   properties: {
     item_id: { type: 'integer' },
-    quantity: { type: 'integer', minimum: 1 },
+    // Optional unit of the item (DUS, PAK, ...); quantity is then counted in that unit.
+    unit_id: { type: ['integer', 'null'], minimum: 1 },
+    quantity: { type: 'number', exclusiveMinimum: 0, maximum: 999999999 },
     condition: { type: 'string', enum: ['GOOD', 'DAMAGED'] },
     action: { type: 'string', enum: ['RESTOCK', 'SCRAP', 'REPLACE'] }
   }

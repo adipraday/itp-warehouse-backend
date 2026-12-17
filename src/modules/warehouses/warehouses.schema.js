@@ -188,8 +188,8 @@ export const listWarehouseStocksSchema = {
               sku: { type: 'string' },
               name: { type: 'string' },
               unit: { type: 'string' },
-              quantity: { type: 'integer' },
-              min_stock: { type: 'integer' },
+              quantity: { type: 'number' },
+              min_stock: { type: 'number' },
               updated_at: { type: 'string' }
             }
           }
@@ -213,7 +213,7 @@ export const warehouseStockSummarySchema = {
           properties: {
             warehouse_id: { type: 'integer' },
             total_items: { type: 'integer' },
-            total_quantity: { type: 'integer' },
+            total_quantity: { type: 'number' },
             low_stock_count: { type: 'integer' },
             out_of_stock_count: { type: 'integer' }
           }

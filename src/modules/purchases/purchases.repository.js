@@ -97,12 +97,12 @@ export async function findAnyById(db, id) {
 
 export async function findDetails(db, invoiceId) {
   const [rows] = await db.execute(
-    `SELECT d.id, d.item_id, i.sku, i.name, d.quantity, d.received_quantity, d.closed_quantity,
+    `SELECT d.id, d.item_id, i.sku, i.name, d.unit_id, d.unit_name, d.conversion_factor, d.unit_quantity, d.quantity, d.received_quantity, d.closed_quantity,
             d.unit_price, d.amount, d.unit_cost, d.cost_amount
      FROM invoice_details d
      JOIN items i ON i.id = d.item_id
      WHERE d.invoice_id = ?
-     ORDER BY d.item_id ASC`,
+     ORDER BY d.item_id ASC, d.id ASC`,
     [invoiceId]
   );
   return rows;
@@ -110,8 +110,8 @@ export async function findDetails(db, invoiceId) {
 
 export async function findDetailsForUpdate(connection, invoiceId) {
   const [rows] = await connection.execute(
-    `SELECT id, item_id, quantity, received_quantity, closed_quantity, unit_price
-     FROM invoice_details WHERE invoice_id = ? ORDER BY item_id ASC FOR UPDATE`,
+    `SELECT id, item_id, unit_id, unit_name, conversion_factor, unit_quantity, quantity, received_quantity, closed_quantity, unit_price
+     FROM invoice_details WHERE invoice_id = ? ORDER BY item_id ASC, id ASC FOR UPDATE`,
     [invoiceId]
   );
   return rows;
@@ -202,8 +202,9 @@ export async function insertHeader(connection, {
 export async function insertDetails(connection, invoiceId, details) {
   for (const detail of details) {
     await connection.execute(
-      'INSERT INTO invoice_details (invoice_id, item_id, quantity, unit_price) VALUES (?, ?, ?, ?)',
-      [invoiceId, detail.item_id, detail.quantity, detail.unit_price ?? 0]
+      `INSERT INTO invoice_details (invoice_id, item_id, unit_id, unit_name, conversion_factor, unit_quantity, quantity, unit_price)
+       VALUES (?, ?, ?, COALESCE(?, (SELECT unit FROM items WHERE id = ?)), ?, ?, ?, ?)`,
+      [invoiceId, detail.item_id, detail.unit_id ?? null, detail.unit_name ?? null, detail.item_id, detail.conversion_factor ?? 1, detail.unit_quantity ?? detail.quantity, detail.quantity, detail.unit_price ?? 0]
     );
   }
 }
@@ -230,7 +231,7 @@ export async function updateHeader(
 // For an untouched purchase closed_quantity is 0, so this equals the plain sum it always was.
 export async function computeAndStoreTotals(connection, invoiceId, taxRate) {
   const [rows] = await connection.execute(
-    'SELECT COALESCE(SUM((quantity - closed_quantity) * unit_price), 0) AS subtotal FROM invoice_details WHERE invoice_id = ?',
+    'SELECT ROUND(COALESCE(SUM((quantity - closed_quantity) / conversion_factor * unit_price), 0), 2) AS subtotal FROM invoice_details WHERE invoice_id = ?',
     [invoiceId]
   );
   const subtotal = Number(rows[0].subtotal ?? 0);

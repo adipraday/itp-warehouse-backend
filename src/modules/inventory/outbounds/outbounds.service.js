@@ -3,11 +3,8 @@ import { parsePagination } from '../../../shared/utils/pagination.js';
 import { withTransaction } from '../../../shared/database/transaction.js';
 import { withIdempotency } from '../../../shared/idempotency/idempotency.guard.js';
 import * as repository from './outbounds.repository.js';
-import * as stocksRepository from '../stocks/stocks.repository.js';
-import * as stockMutationsRepository from '../stock-mutations/stock-mutations.repository.js';
-import * as costLayersRepository from '../costing/cost-layers.repository.js';
-import * as costAllocationsRepository from '../costing/cost-allocations.repository.js';
-import { allocateFifo } from '../costing/fifo-allocator.js';
+import { stockOut } from '../stock-movements.js';
+import { resolveLineUnits, groupLinesByItem } from '../../items/item-units.resolver.js';
 import { assertItemsInScope, assertContactInScope } from '../../../shared/auth/master-data-scope.js';
 import * as warehousesRepository from '../../warehouses/warehouses.repository.js';
 import { checkLowStock } from '../../../shared/notifications/stock-alerts.js';
@@ -51,10 +48,11 @@ export async function createOutbound(pool, payload, userId = null, buIds = null)
   await assertReversalTarget(pool, payload.reversal_of_transaction_id, payload.reversal_reason);
   await assertContactInScope(pool, payload.contact_id, buIds);
   await assertItemsInScope(pool, payload.details.map((d) => d.item_id), buIds);
+  const details = await resolveLineUnits(pool, payload.details);
 
   const id = await withTransaction(pool, async (connection) => {
     const transactionId = await repository.insertHeader(connection, payload, userId);
-    await repository.insertDetails(connection, transactionId, payload.details);
+    await repository.insertDetails(connection, transactionId, details);
     return transactionId;
   });
 
@@ -70,10 +68,11 @@ export async function updateOutbound(pool, id, payload, buIds = null) {
   }
   await assertContactInScope(pool, payload.contact_id, buIds);
   await assertItemsInScope(pool, payload.details.map((d) => d.item_id), buIds);
+  const details = await resolveLineUnits(pool, payload.details);
 
   await withTransaction(pool, async (connection) => {
     await repository.updateHeader(connection, id, payload);
-    await repository.replaceDetails(connection, id, payload.details);
+    await repository.replaceDetails(connection, id, details);
   });
 
   const updated = await repository.findByIdWithDetails(pool, id);
@@ -116,53 +115,13 @@ export async function completeOutbound(pool, id, { idempotencyKey, endpoint, bod
       const details = await repository.findDetails(connection, id);
       affectedPairs = details.map((d) => ({ warehouseId: transaction.warehouse_id, itemId: d.item_id }));
 
-      for (const detail of details) {
-        await stocksRepository.ensureRow(connection, transaction.warehouse_id, detail.item_id);
-        const stockRow = await stocksRepository.lockRow(connection, transaction.warehouse_id, detail.item_id);
-
-        if (stockRow.quantity < detail.quantity) {
-          throw new ConflictError('INSUFFICIENT_STOCK', `Insufficient stock for item ${detail.item_id}`);
-        }
-
-        const allocations = await allocateFifo(connection, {
+      for (const group of groupLinesByItem(details)) {
+        await stockOut(connection, {
           warehouseId: transaction.warehouse_id,
-          itemId: detail.item_id,
-          quantityNeeded: detail.quantity
+          itemId: group.item_id,
+          quantity: group.quantity,
+          source: { source_type: 'INVENTORY_TRANSACTION', source_id: transaction.id, inventory_transaction_id: transaction.id }
         });
-
-        const totalCost = allocations
-          .reduce((sum, allocation) => sum + allocation.quantity * Number(allocation.unitCost), 0)
-          .toFixed(2);
-
-        const mutationId = await stockMutationsRepository.create(connection, {
-          warehouse_id: transaction.warehouse_id,
-          item_id: detail.item_id,
-          type: 'OUT',
-          direction: 'OUT',
-          quantity: detail.quantity,
-          total_cost: totalCost,
-          source_type: 'INVENTORY_TRANSACTION',
-          source_id: transaction.id,
-          inventory_transaction_id: transaction.id
-        });
-
-        let allocatedTotal = 0;
-        for (const allocation of allocations) {
-          await costLayersRepository.consume(connection, allocation.costLayerId, allocation.quantity);
-          await costAllocationsRepository.create(connection, {
-            consumption_mutation_id: mutationId,
-            cost_layer_id: allocation.costLayerId,
-            quantity: allocation.quantity,
-            unit_cost: allocation.unitCost
-          });
-          allocatedTotal += allocation.quantity;
-        }
-
-        if (allocatedTotal !== detail.quantity) {
-          throw new ConflictError('FIFO_ALLOCATION_MISMATCH', 'FIFO allocation quantity does not match mutation quantity');
-        }
-
-        await stocksRepository.decrement(connection, transaction.warehouse_id, detail.item_id, detail.quantity);
       }
 
       await repository.markCompleted(connection, id, userId);

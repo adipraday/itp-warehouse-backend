@@ -1,7 +1,7 @@
 import { directBuIdsCondition } from '../../shared/auth/bu-filter.js';
 
 const COLUMNS =
-  'id, bu_id, sku, barcode, name, unit, min_stock, selling_price, created_by, created_at, updated_at, deleted_at';
+  'id, bu_id, sku, barcode, name, unit, allow_decimal, min_stock, selling_price, created_by, created_at, updated_at, deleted_at';
 
 // Items are archived, never physically removed (stock history, documents and cost layers all point at
 // them), so every "current items" query below filters `deleted_at IS NULL`. Only findById still returns
@@ -73,12 +73,12 @@ export async function findByBarcodeInBuIds(db, barcode, buIds) {
 
 export async function create(
   db,
-  { sku, barcode = null, name, unit, min_stock = 0, selling_price = 0, bu_id = null },
+  { sku, barcode = null, name, unit, allow_decimal = false, min_stock = 0, selling_price = 0, bu_id = null },
   createdBy = null
 ) {
   const [result] = await db.execute(
-    'INSERT INTO items (sku, barcode, name, unit, min_stock, selling_price, bu_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [sku, barcode, name, unit, min_stock, selling_price, bu_id, createdBy]
+    'INSERT INTO items (sku, barcode, name, unit, allow_decimal, min_stock, selling_price, bu_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [sku, barcode, name, unit, allow_decimal ? 1 : 0, min_stock, selling_price, bu_id, createdBy]
   );
   return findById(db, result.insertId);
 }
@@ -86,11 +86,11 @@ export async function create(
 export async function update(
   db,
   id,
-  { sku, barcode = null, name, unit, min_stock = 0, selling_price = 0, bu_id = null }
+  { sku, barcode = null, name, unit, allow_decimal = false, min_stock = 0, selling_price = 0, bu_id = null }
 ) {
   await db.execute(
-    'UPDATE items SET sku = ?, barcode = ?, name = ?, unit = ?, min_stock = ?, selling_price = ?, bu_id = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?',
-    [sku, barcode, name, unit, min_stock, selling_price, bu_id, id]
+    'UPDATE items SET sku = ?, barcode = ?, name = ?, unit = ?, allow_decimal = ?, min_stock = ?, selling_price = ?, bu_id = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?',
+    [sku, barcode, name, unit, allow_decimal ? 1 : 0, min_stock, selling_price, bu_id, id]
   );
   return findById(db, id);
 }
@@ -140,7 +140,7 @@ export async function findAllWithStockAtWarehouse(db, warehouseId, buIds = null)
   const bu = directBuIdsCondition('i.bu_id', buIds);
   const whereClause = `WHERE i.deleted_at IS NULL${bu ? ` AND ${bu.clause}` : ''}`;
   const [rows] = await db.execute(
-    `SELECT i.id, i.sku, i.barcode, i.name, i.unit, i.min_stock, i.selling_price,
+    `SELECT i.id, i.sku, i.barcode, i.name, i.unit, i.allow_decimal, i.min_stock, i.selling_price,
             COALESCE(s.quantity, 0) AS quantity
      FROM items i
      LEFT JOIN stocks s ON s.item_id = i.id AND s.warehouse_id = ?
@@ -186,7 +186,7 @@ export async function costSummary(db, itemId, warehouseId) {
   const [rows] = await db.execute(
     `SELECT
        COALESCE(SUM(quantity_remaining), 0) AS quantity_remaining,
-       COALESCE(SUM(quantity_remaining * unit_cost), 0) AS total_value
+       ROUND(COALESCE(SUM(quantity_remaining * unit_cost), 0), 2) AS total_value
      FROM inventory_cost_layers
      WHERE item_id = ? AND warehouse_id = ? AND quantity_remaining > 0`,
     [itemId, warehouseId]
@@ -280,4 +280,10 @@ export async function markDeleted(connection, id, userId = null) {
     'UPDATE items SET deleted_at = CURRENT_TIMESTAMP(3), deleted_by = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ? AND deleted_at IS NULL',
     [userId, id]
   );
+}
+
+// Any stock row of the item that holds a fraction of its base unit (blocks switching allow_decimal off).
+export async function hasFractionalStock(db, itemId) {
+  const [rows] = await db.execute('SELECT 1 FROM stocks WHERE item_id = ? AND quantity <> ROUND(quantity, 0) LIMIT 1', [itemId]);
+  return rows.length > 0;
 }

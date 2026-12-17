@@ -2,12 +2,14 @@ import { describe, it, expect, vi } from 'vitest';
 import * as repository from '../../src/modules/inventory/stocks/stocks.repository.js';
 import * as service from '../../src/modules/inventory/stocks/stocks.service.js';
 
-function fakeDb(rows = []) {
+// units: the item_units rows returned to the quantity-breakdown lookup.
+function fakeDb(rows = [], units = []) {
   const calls = [];
   return {
     calls,
     execute: vi.fn(async (sql, params) => {
       calls.push({ sql, params });
+      if (sql.includes('FROM item_units')) return [units, []];
       return [rows, []];
     })
   };
@@ -61,8 +63,21 @@ describe('stocks export service', () => {
     const file = await service.exportStocks(db, { status: 'low', format: 'csv' });
     expect(file.extension).toBe('csv');
     const lines = file.buffer.toString('utf8').trim().split('\n');
-    expect(lines[0]).toBe('warehouse_code,warehouse_name,sku,item_name,unit,quantity,min_stock,status');
-    expect(lines[1]).toBe('WH1,Pusat,A1,"Kopi, Susu",pcs,2,5,Low Stock');
+    expect(lines[0]).toBe('warehouse_code,warehouse_name,sku,item_name,unit,quantity,quantity_breakdown,min_stock,status');
+    expect(lines[1]).toBe('WH1,Pusat,A1,"Kopi, Susu",pcs,2,,5,Low Stock');
+  });
+
+  it('adds the breakdown into the item\'s bigger units next to the base quantity', async () => {
+    const db = fakeDb(
+      [{ warehouse_code: 'WH1', warehouse_name: 'Pusat', item_id: 9, sku: 'MIE', item_name: 'Mie', unit: 'PCS', quantity: 130, min_stock: 5 }],
+      [
+        { id: 1, item_id: 9, name: 'PAK', conversion_factor: 6 },
+        { id: 2, item_id: 9, name: 'DUS', conversion_factor: 24 }
+      ]
+    );
+    const file = await service.exportStocks(db, { format: 'csv' });
+    const lines = file.buffer.toString('utf8').trim().split('\n');
+    expect(lines[1]).toBe('WH1,Pusat,MIE,Mie,PCS,130,5 DUS 1 PAK 4 PCS,5,Normal');
   });
 
   it('can produce a real PDF with the report data', async () => {

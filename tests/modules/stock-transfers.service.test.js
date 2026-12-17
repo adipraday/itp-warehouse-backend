@@ -6,6 +6,7 @@ import * as costLayersRepository from '../../src/modules/inventory/costing/cost-
 import * as costAllocationsRepository from '../../src/modules/inventory/costing/cost-allocations.repository.js';
 import * as idempotencyRepository from '../../src/shared/idempotency/idempotency.repository.js';
 import * as push from '../../src/shared/notifications/push.js';
+import * as unitsRepository from '../../src/modules/items/item-units.repository.js';
 import * as service from '../../src/modules/stock-transfers/stock-transfers.service.js';
 
 vi.mock('../../src/modules/stock-transfers/stock-transfers.repository.js');
@@ -15,6 +16,7 @@ vi.mock('../../src/modules/inventory/stock-mutations/stock-mutations.repository.
 vi.mock('../../src/modules/inventory/costing/cost-layers.repository.js');
 vi.mock('../../src/modules/inventory/costing/cost-allocations.repository.js');
 vi.mock('../../src/shared/idempotency/idempotency.repository.js');
+vi.mock('../../src/modules/items/item-units.repository.js');
 vi.mock('../../src/shared/database/transaction.js', () => ({
   withTransaction: vi.fn((pool, work) => work({}))
 }));
@@ -346,8 +348,25 @@ describe('stock-transfers.service — source warehouse must hold the stock (2026
     expect(stocksRepository.getQuantity).not.toHaveBeenCalledWith(expect.anything(), 2, expect.anything());
   });
 
-  it('adds up the same item on several lines before comparing', async () => {
+  it('adds up the same item on several lines (in different units) before comparing', async () => {
     stocksRepository.getQuantity.mockResolvedValue(5);
+    unitsRepository.findItemUnitInfo.mockResolvedValue([{ id: 7, unit: 'PCS', allow_decimal: 0 }]);
+    unitsRepository.findByIds.mockResolvedValue([{ id: 9, item_id: 7, name: 'PAK', conversion_factor: '3.0000', deleted_at: null }]);
+
+    // 3 PCS + 1 PAK of 3 = 6 PCS, more than the 5 on hand.
+    await expect(
+      service.createStockTransfer(
+        fakePool,
+        transfer([
+          { item_id: 7, quantity: 3 },
+          { item_id: 7, unit_id: 9, quantity: 1 }
+        ])
+      )
+    ).rejects.toMatchObject({ code: 'INSUFFICIENT_STOCK', details: [{ item_id: 7, requested: 6, available: 5 }] });
+  });
+
+  it('rejects the same item twice in the same unit', async () => {
+    stocksRepository.getQuantity.mockResolvedValue(50);
 
     await expect(
       service.createStockTransfer(
@@ -357,7 +376,7 @@ describe('stock-transfers.service — source warehouse must hold the stock (2026
           { item_id: 7, quantity: 3 }
         ])
       )
-    ).rejects.toMatchObject({ code: 'INSUFFICIENT_STOCK', details: [{ item_id: 7, requested: 6, available: 5 }] });
+    ).rejects.toMatchObject({ statusCode: 400, code: 'DUPLICATE_LINE' });
   });
 
   it('reports every short item, not just the first, and still lets the well-stocked ones pass', async () => {
