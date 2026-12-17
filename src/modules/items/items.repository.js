@@ -140,7 +140,7 @@ export async function findAllWithStockAtWarehouse(db, warehouseId, buIds = null)
   const bu = directBuIdsCondition('i.bu_id', buIds);
   const whereClause = `WHERE i.deleted_at IS NULL${bu ? ` AND ${bu.clause}` : ''}`;
   const [rows] = await db.execute(
-    `SELECT i.id, i.sku, i.barcode, i.name, i.unit, i.min_stock, i.selling_price,
+    `SELECT i.id, i.sku, i.barcode, i.name, i.unit, i.allow_decimal, i.min_stock, i.selling_price,
             COALESCE(s.quantity, 0) AS quantity
      FROM items i
      LEFT JOIN stocks s ON s.item_id = i.id AND s.warehouse_id = ?

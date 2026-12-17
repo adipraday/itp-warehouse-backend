@@ -1,6 +1,6 @@
 # Desain: Multi-satuan & qty desimal
 
-Status: **Fase A, B, dan C selesai** (branch `multi-satuan` di backend, frontend, dan flutter). A dan B diuji di salinan DB produksi. Fase D belum dimulai. Tanggal: 2026-12-17.
+Status: **Fase A–D selesai** (branch `multi-satuan` di backend, frontend, dan flutter). A dan B diuji di salinan DB produksi; C dan D diuji klik-langsung di web dengan data demo lokal. Tanggal: 2026-12-17.
 
 ## 1. Masalah
 
@@ -122,13 +122,20 @@ Alokasi biaya FIFO dibagi kembali ke tiap baris secara proporsional terhadap `qu
 - **Web:** form item punya toggle "Boleh jumlah desimal"; halaman detail item punya bagian "Satuan Tambahan" (tambah/edit/hapus, maks 3). Form sales, purchase, barang masuk/keluar, transfer, dan retur punya kolom Satuan per baris; scan barcode DUS langsung menambah 1 DUS; sales mengisi harga per satuan otomatis. Transfer menjumlahkan stok yang diminta dalam satuan dasar. Detail & cetak dokumen menampilkan "2 DUS". Terima pembelian memilih baris lewat `detail_id`, jumlah dalam satuan dasar. Daftar stok menampilkan `quantity_breakdown`.
 - **Flutter kasir:** keranjang satu baris per item + satuan, scan barcode DUS menambah 1 DUS dengan harga DUS, chip satuan di baris keranjang untuk ganti PCS ↔ DUS (baris yang sama otomatis digabung). Struk tetap dari `text_lines` server ("1 DUS x 95.000").
 - **Flutter owner:** form barang masuk/keluar, transfer, dan pembelian punya pilihan satuan per baris; detail dokumen menampilkan "2 DUS"; terima pembelian per `detail_id`; daftar stok menampilkan breakdown.
-- **Belum (sengaja ditunda):** kelola satuan & toggle desimal di aplikasi Flutter (lewat web dulu); retur di Flutter diisi dalam satuan dasar (baris asal digabung per item); opname tetap satuan dasar; input qty desimal di Flutter (Fase D).
+- **Fase D menambahkan:** kelola satuan & toggle desimal di form item Flutter; retur Flutter bisa per satuan; opname web & Flutter punya "hitung per satuan" (3 DUS + 5 PCS = 77, yang disimpan tetap qty dasar); semua input qty Flutter menerima desimal (koma atau titik); qty keranjang kasir bisa diketik langsung.
+- **Masih terbatas:** baris dokumen yang dibuka ulang untuk diedit di Flutter hanya menampilkan satuannya (tidak bisa ganti satuan tanpa hapus lalu tambah baris lagi).
 - **Daftar stok:** tampilkan breakdown dus/pcs di samping angka dasar.
 - **Input qty:** keyboard desimal hanya untuk item `allow_decimal`. Ada 14 file Dart yang mem-parse qty sebagai `int`, jadi perlu diaudit.
 
-## 7. Impor/ekspor item
+## 7. Impor/ekspor item (Fase D, selesai)
 
-Fase lanjutan: tambah kolom opsional `satuan_2, isi_2, barcode_2, harga_2` sampai `_4` di template impor, dan `allow_decimal` sebagai kolom `boleh_desimal`. Validasi stok awal di impor (`Number.isInteger` di items-import.service) disesuaikan dengan `allow_decimal`.
+- Kolom opsional `boleh_desimal` (ya/tidak; kosong = item lama tidak berubah, item baru = tidak) dan `satuan_2, isi_2, barcode_2, harga_2` sampai `_4`. Template impor dan ekspor item ikut memuat kolom ini, jadi ekspor → edit → impor ulang tidak menghilangkan satuan.
+- Satuan dicocokkan lewat nama (tanpa beda huruf besar/kecil): yang sudah ada di-update, yang baru dibuat, yang tidak ditulis **tetap dipertahankan** (impor tidak pernah menghapus satuan).
+- Aturan sama dengan API: isi > 1 (bulat kalau item tidak desimal), nama ≤ 20 karakter dan bukan nama satuan dasar, maks 3 satuan aktif (dihitung bersama satuan yang sudah ada), isi satuan yang sudah dipakai dokumen tidak bisa diubah.
+- Barcode unik lintas `items.barcode` dan `item_units.barcode` di BU, dan sekarang juga unik di dalam satu file.
+- `min_stock` dan `quantity` stok awal boleh desimal (maks 3 angka) untuk item `boleh_desimal`; mematikan desimal ditolak kalau stoknya masih pecahan.
+- Perbaikan: sebelumnya impor ke item yang sudah ada diam-diam mematikan `allow_decimal`.
+- Ekspor stok (CSV/XLSX/PDF) punya kolom `quantity_breakdown` ("5 DUS 1 PAK 4 PCS").
 
 ## 8. Rencana bertahap
 
@@ -136,8 +143,8 @@ Fase lanjutan: tambah kolom opsional `satuan_2, isi_2, barcode_2, harga_2` sampa
 |---|---|---|
 | **A. Fondasi DB** ✅ selesai, diuji di salinan DB produksi | Migrasi INT → DECIMAL(15,3), presisi `unit_cost` FIFO (19,6), `typeCast` qty, helper qty. Belum ada fitur baru | Ya. Tidak ada perubahan perilaku, jadi aman dirilis lebih dulu |
 | **B. Satuan di backend** ✅ selesai, diuji di salinan DB produksi (migrasi up/down/up identik, 24 cek alur end-to-end) | Tabel `item_units`, CRUD satuan, barcode per satuan, kolom satuan di baris dokumen, unique `unit_key`, agregasi per item di 6 service | Ya. Klien lama tetap jalan |
-| **C. Aplikasi** ✅ selesai (web + Flutter), belum diuji klik-langsung di browser/HP | Form item, kasir (scan dus), dokumen gudang, struk, tampilan breakdown stok | Butuh B |
-| **D. Desimal & impor** | Toggle `allow_decimal` di UI, keyboard desimal, kolom impor satuan | Butuh A–C |
+| **C. Aplikasi** ✅ selesai (web + Flutter), web diuji klik-langsung dengan data demo | Form item, kasir (scan dus), dokumen gudang, struk, tampilan breakdown stok | Butuh B |
+| **D. Desimal & impor** ✅ selesai | Kolom impor/ekspor satuan + `boleh_desimal`, ekspor stok dengan breakdown, opname "hitung per satuan" (web + Flutter), Flutter: kelola satuan & toggle desimal di form item, input qty desimal (koma atau titik), ketik qty langsung di keranjang kasir, retur per satuan | Butuh A–C |
 
 Tes yang wajib ada sebelum B dirilis (semua sudah dicek di uji end-to-end pada salinan DB produksi, sebagian juga di vitest): penjualan campuran 1 dus + 3 pcs (stok, mutasi, FIFO), pembelian parsial dengan refund per dus, retur pcs dari pembelian dus, scan barcode dus, larangan ubah konversi setelah dipakai, dan klien tanpa `unit_id` yang hasilnya identik dengan sekarang.
 

@@ -213,6 +213,8 @@ export const importItemsSchema = {
             rows_processed: { type: 'integer' },
             items_created: { type: 'integer' },
             items_updated: { type: 'integer' },
+            units_created: { type: 'integer' },
+            units_updated: { type: 'integer' },
             warehouses_stocked: { type: 'integer' },
             inbound_ids: { type: 'array', items: { type: 'integer' } }
           }
