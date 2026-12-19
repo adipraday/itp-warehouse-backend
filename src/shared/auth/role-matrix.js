@@ -94,6 +94,9 @@ const MATRIX = {
   // but couldn't also record its payment made the register workflow require
   // admin-bu/finance intervention on every single transaction.
   payments: { write: ['admin-bu', 'admin-warehouse', 'finance', 'kasir-sales'] },
+  // QRIS Fase 1 (2026-12-19, docs/desain-qris.md): the store's own static QRIS. admin-warehouse may set
+  // only its own warehouse's; the BU-wide default is admin-bu's (qris-profiles.service).
+  'qris-profiles': { write: ['admin-bu', 'admin-warehouse'] },
 
   // Permintaan barang ke gudang (2026-10-24, requested): a general, BU-wide request any role may file
   // (and cancel while it is still OPEN). `handle` = the warehouse side that picks it up, fulfils or

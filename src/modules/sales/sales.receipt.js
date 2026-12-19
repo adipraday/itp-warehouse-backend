@@ -46,6 +46,7 @@ export function buildReceipt(sale, { warehouse, businessUnit, customer, payments
 
   for (const payment of payments) {
     push(twoColumns(payment.payment_method, `Rp${formatRupiah(payment.amount)}`, width));
+    if (payment.reference) push(`  Ref: ${payment.reference}`);
     if (Number(payment.change_amount) > 0) {
       push(twoColumns('Kembalian', `Rp${formatRupiah(payment.change_amount)}`, width));
     }
@@ -79,6 +80,7 @@ export function buildReceipt(sale, { warehouse, businessUnit, customer, payments
   escpos.line(divider(width));
   for (const payment of payments) {
     escpos.line(twoColumns(payment.payment_method, `Rp${formatRupiah(payment.amount)}`, width));
+    if (payment.reference) escpos.line(`  Ref: ${payment.reference}`);
     if (Number(payment.change_amount) > 0) {
       escpos.line(twoColumns('Kembalian', `Rp${formatRupiah(payment.change_amount)}`, width));
     }
@@ -113,6 +115,7 @@ export function buildReceipt(sale, { warehouse, businessUnit, customer, payments
     total_amount: sale.total_amount,
     payments: payments.map((p) => ({
       method: p.payment_method,
+      reference: p.reference ?? null,
       amount: p.amount,
       amount_tendered: p.amount_tendered,
       change_amount: p.change_amount,

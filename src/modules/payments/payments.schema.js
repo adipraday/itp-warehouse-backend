@@ -19,6 +19,8 @@ const paymentProperties = {
   amount_tendered: { type: 'string' },
   change_amount: { type: 'string' },
   payment_method: { type: 'string' },
+  // Optional reference of the payment itself, e.g. the last digits of a QRIS transaction.
+  reference: { type: ['string', 'null'] },
   payment_date: { type: 'string' },
   notes: { type: ['string', 'null'] },
   created_by: { type: ['integer', 'null'] },
@@ -77,6 +79,7 @@ const createPaymentBody = {
     // payments or non-cash methods; defaults to `amount` (no change).
     amount_tendered: { type: 'number', exclusiveMinimum: 0 },
     payment_method: { type: 'string', enum: PAYMENT_METHODS },
+    reference: { type: ['string', 'null'], maxLength: 64 },
     payment_date: { type: 'string', format: 'date' },
     notes: { type: ['string', 'null'], maxLength: 65535 }
   }
