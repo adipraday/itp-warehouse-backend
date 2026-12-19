@@ -26,6 +26,7 @@ import { salesRoutes } from './modules/sales/sales.routes.js';
 import { cashSessionsRoutes } from './modules/cash-sessions/cash-sessions.routes.js';
 import { purchasesRoutes } from './modules/purchases/purchases.routes.js';
 import { invoicesRoutes } from './modules/invoices/invoices.routes.js';
+import { qrisProfilesRoutes } from './modules/qris-profiles/qris-profiles.routes.js';
 import { paymentsRoutes } from './modules/payments/payments.routes.js';
 import { returnsRoutes } from './modules/returns/returns.routes.js';
 import { dashboardRoutes } from './modules/dashboard/dashboard.routes.js';
@@ -113,6 +114,7 @@ export async function buildApp({ logger = true } = {}) {
   await app.register(purchasesRoutes, { prefix: '/api/purchases' });
   await app.register(invoicesRoutes, { prefix: '/api/invoices' });
   await app.register(paymentsRoutes, { prefix: '/api/payments' });
+  await app.register(qrisProfilesRoutes, { prefix: '/api/qris-profiles' });
   await app.register(returnsRoutes, { prefix: '/api/returns' });
   await app.register(dashboardRoutes, { prefix: '/api/dashboard' });
   await app.register(activityLogsRoutes, { prefix: '/api/activity-logs' });

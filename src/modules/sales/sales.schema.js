@@ -251,6 +251,7 @@ export const getSaleReceiptSchema = {
                 type: 'object',
                 properties: {
                   method: { type: 'string' },
+                  reference: { type: ['string', 'null'] },
                   amount: { type: 'string' },
                   amount_tendered: { type: 'string' },
                   change_amount: { type: 'string' },

@@ -32,7 +32,7 @@ function buildFilter({ invoiceId, from, to, buIds, assignedWarehouseIds }) {
 }
 
 const COLUMNS =
-  'p.id, p.payment_number, p.invoice_id, p.cash_session_id, p.amount, p.amount_tendered, p.change_amount, p.payment_method, p.payment_date, p.notes, p.created_by, p.created_at';
+  'p.id, p.payment_number, p.invoice_id, p.cash_session_id, p.amount, p.amount_tendered, p.change_amount, p.payment_method, p.reference, p.payment_date, p.notes, p.created_by, p.created_at';
 const JOIN = 'JOIN invoices i ON i.id = p.invoice_id';
 
 export async function findAll(db, { invoiceId, from, to, buIds, assignedWarehouseIds, limit, offset }) {
@@ -84,6 +84,7 @@ export async function create(
     amount_tendered,
     change_amount = 0,
     payment_method,
+    reference = null,
     payment_date,
     notes = null
   },
@@ -91,8 +92,8 @@ export async function create(
 ) {
   const [result] = await connection.execute(
     `INSERT INTO payments
-       (payment_number, invoice_id, cash_session_id, amount, amount_tendered, change_amount, payment_method, payment_date, notes, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (payment_number, invoice_id, cash_session_id, amount, amount_tendered, change_amount, payment_method, reference, payment_date, notes, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       `TEMP-${randomUUID()}`,
       invoice_id,
@@ -101,6 +102,7 @@ export async function create(
       amount_tendered,
       change_amount,
       payment_method,
+      reference?.trim() || null,
       payment_date,
       notes,
       createdBy
