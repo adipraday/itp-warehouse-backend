@@ -1,17 +1,20 @@
 import { FEATURES } from './entitlements.js';
 import { isBillingConfigured } from './billing-client.js';
-import { assertFeature, assertQuota, getEntitlements } from '../../modules/subscriptions/subscriptions.service.js';
+import { assertFeature, assertQuota, assertWritable, getEntitlements } from '../../modules/subscriptions/subscriptions.service.js';
 import { mapUnknownBusinessUnits, resolveCompanyIdForBu, resolveCompanyIdForContext } from './company-resolver.js';
 
-// Plan limits (2026-11-30, billing-api owns plans). Two kinds of checks, both answered with 402 so the
+// Plan limits (2026-11-30, billing-api owns plans). Three kinds of checks, all answered with 402 so the
 // frontend can offer "upgrade paket" instead of a permission error:
 //
 //   1. feature  routes that belong to a feature some plans do not include (FEATURE_RULES).
 //   2. quota    adding a warehouse / item over the plan's cap — called from those routes directly via
 //               enforceQuota(), because only they know how many are added and to which BU.
 //
-// Not here: non-payment. Billing's overdue handling switches an unpaid company off in auth-backend
-// (nobody in it can log in), so there is no "expired / read-only" state to enforce in this service.
+//   3. access   a free trial that ended is read-only: every write is refused except READ_ONLY_ALLOWED.
+//               Billing decides (`subscription.access`); no dates are compared here.
+//
+// Not here: non-payment by a customer. Billing's overdue handling switches that company off in
+// auth-backend (nobody in it can log in).
 //
 // Off unless SUBSCRIPTION_ENFORCEMENT=on AND billing is configured (BILLING_API_URL + BILLING_SERVICE_KEY).
 // super-admin is never limited. Fail-open everywhere: unknown company, billing unreachable, no live
@@ -27,6 +30,14 @@ export const FEATURE_RULES = [
   { prefix: '/api/dashboard/aging', feature: FEATURES.OWNER_INSIGHTS },
   { prefix: '/api/dashboard/stuck-queue', feature: FEATURES.OWNER_INSIGHTS },
   { prefix: '/api/dashboard/cash-variance', feature: FEATURES.OWNER_INSIGHTS }
+];
+
+// Writes that still work when the trial is over: a cashier can close the drawer that is open, and the
+// app can keep its notifications and device registration in order. None of them adds business data.
+const READ_ONLY_ALLOWED = [
+  /^\/api\/cash-sessions\/[^/]+\/close$/,
+  /^\/api\/notifications\/(read-all|[^/]+\/read)$/,
+  /^\/api\/device-tokens$/
 ];
 
 // API-key identities (partner read access, ERP filing item requests) are the "integrations" feature.
@@ -52,6 +63,12 @@ export function requiredFeatures(method, url, role) {
   return features;
 }
 
+// Whether this request must be refused once the company is read-only.
+export function isBlockedWhenReadOnly(method, url) {
+  const path = url.split('?')[0].replace(/\/+$/, '');
+  return WRITE_METHODS.has(method) && path.startsWith('/api/') && !READ_ONLY_ALLOWED.some((allowed) => allowed.test(path));
+}
+
 async function companyIdOrNull(request, resolve) {
   try {
     return await resolve();
@@ -68,13 +85,15 @@ export function createSubscriptionGuard(app) {
     if (!ctx || !ctx.userId || ctx.role === 'super-admin') return;
 
     const features = requiredFeatures(request.method, request.url, ctx.role);
-    if (features.length === 0) return;
+    const needsWriteAccess = isBlockedWhenReadOnly(request.method, request.url);
+    if (features.length === 0 && !needsWriteAccess) return;
 
     const companyId = await companyIdOrNull(request, () => resolveCompanyIdForContext(app.db, app.config, ctx));
     if (companyId == null) return;
 
     const current = await getEntitlements(app.billing, companyId, request.log);
     request.entitlements = current;
+    if (needsWriteAccess) assertWritable(current);
     for (const feature of features) assertFeature(current, feature);
   };
 }

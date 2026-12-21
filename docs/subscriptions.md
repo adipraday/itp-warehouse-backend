@@ -17,7 +17,9 @@ batasan** paket yang dipakai sebuah company. Penegakannya mati secara default
 | Langganan company ke paket, tagihan, pembayaran, pay link, payment gateway | billing-api (admin console → Billing) |
 | Telat bayar | billing-api dunning: pengingat, lalu company dinonaktifkan di auth (tidak bisa login) sampai dibayar |
 | Tagihan untuk owner | portal billing (`/portal`) |
-| **Menolak fitur/kuota di luar paket** | warehouse-backend (dokumen ini) |
+| Trial: lama, paket, tanggal berakhir | billing-api (admin console → Billing → Pengaturan, dan halaman pelanggan) |
+| Pendaftaran trial dan batas jumlah user | auth-backend |
+| **Menolak fitur/kuota di luar paket, dan mode baca-saja setelah trial** | warehouse-backend (dokumen ini) |
 
 ## 2. Batasan paket (`entitlements`)
 
@@ -45,9 +47,16 @@ admin console (bagian "Batasan paket Warkas"):
 |---|---|
 | `max_warehouses` | `POST /api/warehouses`, `POST /api/warehouses/provision-default` (hanya kalau benar-benar membuat gudang) |
 | `max_items` | `POST /api/items`, `POST /api/items/import` (hanya SKU baru yang dihitung) |
-| `max_users`, `max_business_units` | **Belum ditegakkan**: user dan BU dibuat di auth-backend. Pemakaiannya sudah ditampilkan di `GET /api/subscription` |
+| `max_users` | auth-backend: `POST /users` dan pengaktifan kembali user, untuk admin-bu |
+| `max_business_units` | **Belum ditegakkan**: BU hanya dibuat super-admin. Pemakaiannya ditampilkan di `GET /api/subscription` |
 
 Kuota hanya menahan **penambahan**. Company yang turun paket tetap memegang data yang sudah ada.
+
+### Trial habis = baca-saja
+
+Billing mengirim `subscription.access`. Kalau nilainya `read_only`, semua request yang menulis ditolak
+402 `SUBSCRIPTION_TRIAL_EXPIRED`, kecuali menutup sesi kasir, menandai notifikasi dibaca, dan token
+perangkat. Membaca dan mengekspor tetap bisa. Lihat [desain trial](desain-trial.md).
 
 ## 3. Cara kerja
 
@@ -66,6 +75,7 @@ belum punya langganan aktif, atau paketnya tanpa `entitlements`. super-admin tid
 | `error.code` | Kapan | `error.details[0]` |
 |---|---|---|
 | `SUBSCRIPTION_FEATURE_NOT_AVAILABLE` | Fitur di luar paket | `{ company_id, plan, feature }` |
+| `SUBSCRIPTION_TRIAL_EXPIRED` | Menulis setelah trial berakhir | `{ company_id, plan, trial_ends_on }` |
 | `SUBSCRIPTION_QUOTA_EXCEEDED` | Tambah gudang/item melebihi kuota | `{ company_id, plan, resource, limit, used, adding }` |
 
 ## 5. Endpoint
@@ -77,7 +87,8 @@ belum punya langganan aktif, atau paketnya tanpa `entitlements`. super-admin tid
   "company_id": 7,
   "billing_available": true,
   "subscription": { "id": 4, "status": "active", "plan_id": 2, "plan_name": "Starter",
-                    "started_on": "2026-11-01", "ended_on": null },
+                    "started_on": "2026-11-01", "ended_on": null,
+                    "trial_ends_on": null, "trial_days_left": null, "access": "full" },
   "limited": true,
   "features": [],
   "usage": {
@@ -107,7 +118,8 @@ belum punya langganan aktif, atau paketnya tanpa `entitlements`. super-admin tid
 1. Deploy billing-api: `npm run migrate:latest` (kolom `service_plans.entitlements`), lalu set
    `INTERNAL_SERVICE_KEY`.
 2. Buat plan Warkas di billing: `sudo docker compose exec app npm run seed:warehouse-plans`. Ini membuat
-   Starter (Rp149rb), Bisnis (Rp399rb), dan Enterprise (Rp999rb) per bulan, lengkap dengan batasannya.
+   Starter (Rp149rb), Cabang (Rp249rb), Bisnis (Rp399rb), dan Enterprise (Rp999rb) per bulan, belum
+   termasuk PPN, lengkap dengan batasannya.
    Aman dijalankan ulang: plan yang namanya sudah ada tidak diubah. Setelah itu harga dan batasan diubah
    lewat admin console (Billing → Plan, bagian "Batasan paket Warkas"), lalu pasang langganan tiap
    company ke salah satu plan ini.
@@ -117,5 +129,4 @@ belum punya langganan aktif, atau paketnya tanpa `entitlements`. super-admin tid
 
 ## 8. Belum dikerjakan
 
-- Kuota user dan BU di auth-backend (bisa memanggil billing `/internal/entitlements` yang sama).
 - Owner daily digest belum dibatasi fitur `owner_insights` (endpoint dashboard-nya sudah).

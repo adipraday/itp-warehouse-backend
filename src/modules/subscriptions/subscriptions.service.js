@@ -57,6 +57,17 @@ export async function getCurrentSubscription(db, config, billing, ctx, { log = n
   };
 }
 
+// A finished trial may look and export, not add or change. Only `access: 'read_only'` from billing
+// blocks: an older billing-api without the field, or an unreachable one, never does.
+export function assertWritable(current) {
+  if (current.subscription?.access !== 'read_only') return;
+  throw new PaymentRequiredError(
+    'SUBSCRIPTION_TRIAL_EXPIRED',
+    'Masa coba gratis sudah berakhir. Data Anda aman dan tetap bisa dilihat; pilih paket untuk mencatat lagi.',
+    [{ company_id: current.companyId, plan: current.subscription.plan_name ?? null, trial_ends_on: current.subscription.trial_ends_on ?? null }]
+  );
+}
+
 export function assertFeature(current, feature) {
   if (!current.enforceable || hasFeature(current.entitlements, feature)) return;
   throw new PaymentRequiredError(

@@ -33,7 +33,8 @@ export function createBillingClient(
   }
 
   /**
-   * { available: true, subscription: {id, status, plan_id, plan_name, started_on, ended_on} | null,
+   * { available: true, subscription: {id, status, plan_id, plan_name, started_on, ended_on,
+   *   trial_ends_on, trial_days_left, access: 'full' | 'read_only'} | null,
    *   entitlements: object | null }  or  { available: false } when billing is not configured / unreachable.
    */
   async function getCompanyEntitlements(companyId, log = null) {
