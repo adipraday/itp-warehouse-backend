@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as resolver from '../../src/shared/subscriptions/company-resolver.js';
 import * as repository from '../../src/modules/subscriptions/subscriptions.repository.js';
-import { createSubscriptionGuard, enforceQuota, isEnforced, requiredFeatures } from '../../src/shared/subscriptions/subscription-guard.js';
+import { createSubscriptionGuard, enforceQuota, isBlockedWhenReadOnly, isEnforced, requiredFeatures } from '../../src/shared/subscriptions/subscription-guard.js';
 
 vi.mock('../../src/shared/subscriptions/company-resolver.js');
 vi.mock('../../src/modules/subscriptions/subscriptions.repository.js');
@@ -62,10 +62,10 @@ describe('subscription guard hook', () => {
     expect(app.billing.getCompanyEntitlements).not.toHaveBeenCalled();
   });
 
-  it('never limits super-admin, and skips requests that need no feature', async () => {
+  it('never limits super-admin, and skips reads that need no feature', async () => {
     const app = fakeApp();
     await createSubscriptionGuard(app)(request('POST', '/api/stock-transfers', { userId: 1, role: 'super-admin', buIds: null }));
-    await createSubscriptionGuard(app)(request('POST', '/api/sales'));
+    await createSubscriptionGuard(app)(request('GET', '/api/sales'));
     expect(app.billing.getCompanyEntitlements).not.toHaveBeenCalled();
   });
 
@@ -91,6 +91,48 @@ describe('subscription guard hook', () => {
     const req = request('POST', '/api/stock-transfers');
     await expect(createSubscriptionGuard(fakeApp())(req)).resolves.toBeUndefined();
     expect(req.log.warn).toHaveBeenCalled();
+  });
+});
+
+describe('finished trial (read-only)', () => {
+  const ended = { ...SUB, status: 'trial', plan_name: 'Cabang', trial_ends_on: '2027-01-05', trial_days_left: 0, access: 'read_only' };
+  const app = (subscription, entitlements = BISNIS) => fakeApp({ billingResult: { available: true, subscription, entitlements } });
+
+  it('refuses writes with 402, also when the plan itself has no limits', async () => {
+    for (const entitlements of [BISNIS, null]) {
+      await expect(createSubscriptionGuard(app(ended, entitlements))(request('POST', '/api/sales'))).rejects.toMatchObject({
+        statusCode: 402,
+        code: 'SUBSCRIPTION_TRIAL_EXPIRED',
+        details: [{ company_id: 7, plan: 'Cabang', trial_ends_on: '2027-01-05' }]
+      });
+    }
+  });
+
+  it('keeps reads, exports, closing the drawer and notifications working', async () => {
+    const guard = createSubscriptionGuard(app(ended));
+    for (const [method, url] of [
+      ['GET', '/api/sales'],
+      ['GET', '/api/items/export?format=xlsx'],
+      ['POST', '/api/cash-sessions/12/close'],
+      ['PATCH', '/api/notifications/read-all'],
+      ['PATCH', '/api/notifications/9/read'],
+      ['POST', '/api/device-tokens'],
+      ['DELETE', '/api/device-tokens']
+    ]) {
+      await expect(guard(request(method, url))).resolves.toBeUndefined();
+    }
+    for (const url of ['/api/cash-sessions/open', '/api/cash-sessions/12/expenses', '/api/items/import', '/api/sales/3/complete']) {
+      expect(isBlockedWhenReadOnly('POST', url)).toBe(true);
+    }
+  });
+
+  it.each([
+    ['running trial', { ...ended, access: 'full' }],
+    ['active', { ...SUB, access: 'full' }],
+    ['paused', { ...SUB, status: 'paused', access: 'full' }],
+    ['answer of an older billing-api, without access', SUB]
+  ])('%s can write', async (_label, subscription) => {
+    await expect(createSubscriptionGuard(app(subscription))(request('POST', '/api/sales'))).resolves.toBeUndefined();
   });
 });
 
