@@ -82,3 +82,33 @@ describe('getCurrentSubscription', () => {
     });
   });
 });
+
+describe('picking a plan', () => {
+  const CABANG = { ...STARTER, max_warehouses: 3, max_users: 10 };
+  const plans = [{ id: 1, name: 'Starter', entitlements: STARTER }, { id: 2, name: 'Cabang', entitlements: CABANG }];
+  const ctx = { userId: 1, role: 'admin-bu', companyId: 7 };
+  const billing = () => ({
+    getCustomerBilling: vi.fn(async () => ({ can_choose: true, plans, invoice: null })),
+    choosePlan: vi.fn(async () => ({ can_choose: true, plans, invoice: { number: 'INV/1' } }))
+  });
+  beforeEach(() => repository.countUsage.mockResolvedValue({ business_units: 1, warehouses: 3, users: 2, items: 10 }));
+
+  it('says which limits each plan is too small for', async () => {
+    const { data } = await service.getPlanChoice({}, {}, billing(), ctx);
+    expect(data.plans.map((p) => p.over_limits)).toEqual([[{ resource: 'warehouses', limit: 1, used: 3 }], []]);
+  });
+
+  it('refuses a plan that is too small, without asking billing for an invoice', async () => {
+    const client = billing();
+    await expect(service.choosePlan({}, {}, client, ctx, 1)).rejects.toMatchObject({ statusCode: 409, code: 'PLAN_TOO_SMALL' });
+    expect(client.choosePlan).not.toHaveBeenCalled();
+    expect((await service.choosePlan({}, {}, client, ctx, 2)).data.invoice.number).toBe('INV/1');
+    expect(client.choosePlan).toHaveBeenCalledWith(7, 2);
+  });
+
+  it('is empty, not an error, where billing is not configured; choosing says so', async () => {
+    const off = { getCustomerBilling: async () => null };
+    expect(await service.getPlanChoice({}, {}, off, ctx)).toEqual({ data: null });
+    await expect(service.choosePlan({}, {}, off, ctx, 1)).rejects.toMatchObject({ statusCode: 503 });
+  });
+});

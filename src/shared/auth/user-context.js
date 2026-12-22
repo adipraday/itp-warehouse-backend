@@ -23,7 +23,7 @@ import { createUserDirectoryRecorder } from './user-directory-sync.js';
 //   'hybrid' - tries the bearer token first, falls back to the legacy headers
 //              if no token was sent or verification failed. No request is rejected
 //              for missing identity. Transition window only.
-const PUBLIC_PATHS = [/^\/health$/, /^\/documentation(\/|$)/, /^\/$/];
+const PUBLIC_PATHS = [/^\/health$/, /^\/documentation(\/|$)/, /^\/$/, /^\/internal\//]; // /internal checks its own service key
 
 function isPublicPath(url) {
   const path = url.split('?')[0];

@@ -74,3 +74,46 @@ describe('billing client', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
+
+describe('billing client, customer side', () => {
+  const CUSTOMER = { ...CONFIG, BILLING_CUSTOMER_KEY: 'customer' };
+  const answer = (status, body) => vi.fn(async () => ({ ok: status < 400, status, json: async () => body }));
+
+  it('is null without its own key, and never sends the read-only one', async () => {
+    const fetchImpl = vi.fn();
+    expect(await createBillingClient(CONFIG, { fetchImpl }).getCustomerBilling(7)).toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const ok = answer(200, { data: { plans: [] } });
+    expect(await createBillingClient(CUSTOMER, { fetchImpl: ok }).getCustomerBilling(7)).toEqual({ plans: [] });
+    expect(ok.mock.calls[0][1].headers['X-Service-Key']).toBe('customer');
+  });
+
+  it('picking a plan forgets the cached entitlements', async () => {
+    const fetchImpl = vi.fn(async () => ok({ data: DATA }));
+    const client = createBillingClient(CUSTOMER, { fetchImpl });
+    await client.getCompanyEntitlements(7);
+    await client.choosePlan(7, 2);
+    await client.getCompanyEntitlements(7);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ company_id: 7, plan_id: 2 });
+  });
+
+  it.each([
+    [409, { error: { code: 'PAYMENT_IN_PROGRESS' } }, 409, 'PAYMENT_IN_PROGRESS'],
+    [409, { error: { code: 'SELLER_NOT_CONFIGURED', message: 'secret detail' } }, 503, 'BILLING_UNAVAILABLE'],
+    [404, {}, 404, 'NOT_FOUND'],
+    [401, {}, 503, 'BILLING_UNAVAILABLE']
+  ])('billing answering %i becomes something the customer can read', async (status, body, statusCode, code) => {
+    const client = createBillingClient(CUSTOMER, { fetchImpl: answer(status, body) });
+    await expect(client.choosePlan(7, 2)).rejects.toMatchObject({ statusCode, code });
+  });
+
+  it('a company without a subscription has nothing to choose', async () => {
+    expect(await createBillingClient(CUSTOMER, { fetchImpl: answer(404, {}) }).getCustomerBilling(7)).toBeNull();
+  });
+
+  it('unreachable is an error here, not silence', async () => {
+    const client = createBillingClient(CUSTOMER, { fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
+    await expect(client.getCustomerBilling(7)).rejects.toMatchObject({ statusCode: 503 });
+  });
+});

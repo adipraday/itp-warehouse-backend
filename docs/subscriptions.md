@@ -55,8 +55,8 @@ Kuota hanya menahan **penambahan**. Company yang turun paket tetap memegang data
 ### Trial habis = baca-saja
 
 Billing mengirim `subscription.access`. Kalau nilainya `read_only`, semua request yang menulis ditolak
-402 `SUBSCRIPTION_TRIAL_EXPIRED`, kecuali menutup sesi kasir, menandai notifikasi dibaca, dan token
-perangkat. Membaca dan mengekspor tetap bisa. Lihat [desain trial](desain-trial.md).
+402 `SUBSCRIPTION_TRIAL_EXPIRED`, kecuali menutup sesi kasir, menandai notifikasi dibaca, token
+perangkat, dan memilih paket (`POST /api/subscription/plan`). Membaca dan mengekspor tetap bisa. Lihat [desain trial](desain-trial.md).
 
 ## 3. Cara kerja
 

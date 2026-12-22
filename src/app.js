@@ -33,6 +33,7 @@ import { dashboardRoutes } from './modules/dashboard/dashboard.routes.js';
 import { deviceTokensRoutes } from './modules/device-tokens/device-tokens.routes.js';
 import { notificationsRoutes } from './modules/notifications/notifications.routes.js';
 import { itemRequestsRoutes } from './modules/item-requests/item-requests.routes.js';
+import { internalRoutes } from './modules/internal/internal.routes.js';
 import { subscriptionRoutes } from './modules/subscriptions/subscriptions.routes.js';
 import { registerSubscriptionGuard } from './shared/subscriptions/subscription-guard.js';
 import { createBillingClient } from './shared/subscriptions/billing-client.js';
@@ -124,6 +125,8 @@ export async function buildApp({ logger = true } = {}) {
   await app.register(notificationsRoutes, { prefix: '/api/notifications' });
   await app.register(itemRequestsRoutes, { prefix: '/api/item-requests' });
   await app.register(subscriptionRoutes, { prefix: '/api/subscription' });
+  // Service-to-service (X-Service-Key): billing-api asking how much a company uses.
+  await app.register(internalRoutes, { prefix: '/internal' });
 
   return app;
 }

@@ -1,6 +1,6 @@
 # Desain: trial gratis, daftar sendiri
 
-Status: **Fase 1 sudah dikodekan** (branch `trial`, belum di-deploy; banner di aplikasi Android belum), Fase 2 belum. Tanggal: 2026-12-22, revisi 2 setelah masukan pemilik produk (lama trial, paket, tagihan, halaman depan, urutan fase).
+Status: **Fase 1 live** 2026-12-22 (pendaftaran masih ditutup; banner di aplikasi Android belum). **Fase 2 sudah dikodekan** (branch `tagihan-otomatis`, belum di-deploy), lihat bagian 11. Revisi 2 setelah masukan pemilik produk (lama trial, paket, tagihan, halaman depan, urutan fase).
 
 ## 1. Masalah
 
@@ -209,3 +209,27 @@ Urutan deploy: billing, auth, warehouse-backend, admin console, web. Selama lang
 5. auth: `TRIAL_SIGNUP_ENABLED=true`.
 
 Wajib ada sebelum langkah 5: teks Syarat Layanan dan Kebijakan Privasi (`VITE_TERMS_URL`, `VITE_PRIVACY_URL` di web), dan Fase 2 siap sebelum trial pertama berakhir.
+
+## 11. Fase 2: tagihan otomatis (yang dibangun)
+
+### Aturan
+
+- **Memilih paket.** Admin BU memilih paket di halaman Paket, selama atau setelah trial. Tagihannya langsung terbit dan dikirim. Paket yang terlalu kecil untuk pemakaian sekarang tidak bisa dipilih.
+- **Tidak memilih.** Begitu trial berakhir, penjadwal menerbitkan tagihan untuk paket publik termurah yang cukup. Pemakaian dibaca dari `GET /internal/usage` di warehouse-backend. Kalau sehari tidak bisa dibaca, dipakai paket trial.
+- **Periode pertama** mulai sehari setelah trial berakhir, baik dibayar lebih awal maupun terlambat. Periode berikutnya mulai tiap bulan di tanggal yang sama; di bulan pendek dipakai hari terakhir (31 Jan, 28 Feb, 31 Mar).
+- **Tagihan pertama adalah penawaran, bukan utang.** Tidak masuk penagihan lewat tempo, dan batal otomatis setelah jatuh tempo. Akun tetap baca-saja. Pelanggan yang memilih paket lagi setelah itu membayar mulai hari ia memilih.
+- **Lunas** (online atau dicatat admin) mengaktifkan langganan di transaksi yang sama. Pembayaran yang dibatalkan mengembalikannya ke trial.
+- **Tagihan berikutnya** terbit di hari pertama tiap periode dan mengikuti penagihan lewat tempo yang biasa. Tombol "Generate invoice" melewati langganan ini supaya tidak tertagih dua kali.
+- **Tidak ditagih:** periode yang dimulai saat company nonaktif. Tagihan yang dibatalkan admin tidak terbit lagi sendiri; pakai "Terbitkan tagihan" di halaman pelanggan.
+- **Trial diperpanjang, dijadikan berbayar, atau dihentikan admin:** penawaran yang terbuka dibatalkan. Ditolak kalau pembayarannya sudah dimulai.
+- **Pengingat e-mail** 3 hari sebelum dan di hari terakhir trial.
+- Pelanggan lama (`billing_anchor_day` kosong) tetap ditagih per bulan kalender dengan tombol.
+
+### Deploy
+
+Urutan: billing, warehouse-backend, admin console, web. auth tidak berubah.
+
+1. billing: migrasi `20261223000001_trial_billing.js`, lalu isi `CUSTOMER_SERVICE_KEY` (baru), `WAREHOUSE_API_URL=https://api-wms.itpintar.co.id`, `WAREHOUSE_APP_URL=https://wms.itpintar.co.id`, dan `SCHEDULER_ENABLED=true`. `AUTH_SERVICE_KEY` harus terisi (= `BILLING_SERVICE_KEY` auth).
+   Sebelum rilis ini `SCHEDULER_ENABLED=true` membuat server billing mati saat start, jadi penjadwal belum pernah jalan di produksi. Menyalakannya juga menjalankan penagihan lewat tempo **kalau** saklarnya aktif di Pengaturan; periksa saklar itu dulu.
+2. warehouse-backend: `BILLING_CUSTOMER_KEY` (= `CUSTOMER_SERVICE_KEY` billing).
+3. Admin console, Pengaturan: data penjual lengkap, dan kartu "Tagihan otomatis setelah trial" tidak menampilkan peringatan.

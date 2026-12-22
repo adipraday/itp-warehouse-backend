@@ -34,10 +34,12 @@ export const FEATURE_RULES = [
 
 // Writes that still work when the trial is over: a cashier can close the drawer that is open, and the
 // app can keep its notifications and device registration in order. None of them adds business data.
+// Picking a plan is the way out of read-only, so it must work too.
 const READ_ONLY_ALLOWED = [
   /^\/api\/cash-sessions\/[^/]+\/close$/,
   /^\/api\/notifications\/(read-all|[^/]+\/read)$/,
-  /^\/api\/device-tokens$/
+  /^\/api\/device-tokens$/,
+  /^\/api\/subscription\/plan$/
 ];
 
 // API-key identities (partner read access, ERP filing item requests) are the "integrations" feature.
