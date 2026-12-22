@@ -213,7 +213,22 @@ Root's cron bisa baca `/home/adiprada/.config/rclone/rclone.conf` walau file itu
 `adiprada` (bukan root) — root selalu bypass permission bit file lokal, jadi tidak perlu
 duplikat config rclone terpisah untuk user root.
 
-### 7.4 Off-site copy — ✅ SELESAI (2026-09-19), Google Drive via `rclone`
+### 7.4 Off-site copy: Google Drive via `rclone`
+
+> **Unggahan berhenti setiap 7 hari kalau aplikasi OAuth berstatus "Testing"** (`invalid_grant` di
+> `backup.log`). Google menghanguskan izin test user 7 hari setelah disetujui. Terjadi mulai
+> 2026-09-27, 2026-10-20, dan 2026-12-07; dump lokal tetap jalan, tetapi rotasinya ikut berhenti.
+> Perbaikannya berurutan: Google Cloud Console (project `itp-backups`) → Google Auth Platform →
+> Audience → **Publish app**, baru sambungkan ulang. Token yang dibuat sebelum publish tetap hangus.
+>
+> ```
+> ssh -t -p 2223 -L 53682:127.0.0.1:53682 adiprada@<vps> "~/bin/rclone config reconnect gdrive:"
+> ```
+>
+> Buka tautan `http://127.0.0.1:53682/auth?...` yang muncul di browser laptop.
+
+Billing memakai skrip milik auth dengan folder proyek sebagai argumen, di crontab root:
+`30 19 * * * OFFSITE_UPLOAD_CMD='... gdrive:itp-backups/billing-db/' /opt/skinet-auth-api/deploy/backup-db.sh /opt/billing-api`.
 
 Backup harian kedua service sekarang **juga** ter-upload otomatis ke Google Drive, di luar disk
 VPS, lewat hook `OFFSITE_UPLOAD_CMD` (env var opsional di `backup-db.sh`, dieksekusi setelah
