@@ -51,6 +51,9 @@ const schema = {
     // INTERNAL_SERVICE_KEY). Prod: https://api-billing.itpintar.co.id. Empty = no plan limits.
     BILLING_API_URL: { type: 'string', default: '' },
     BILLING_SERVICE_KEY: { type: 'string', default: '' },
+    // Lets a trial customer pick a plan from the Paket page (billing's CUSTOMER_SERVICE_KEY; it can issue
+    // invoices, so it is not the read-only key above). Empty = plans are shown without a choice.
+    BILLING_CUSTOMER_KEY: { type: 'string', default: '' },
     // 'on' makes plan limits actually apply (402 for a feature outside the plan or a full quota).
     // Default 'off': set entitlements on the warehouse plans in the console first, then switch on.
     SUBSCRIPTION_ENFORCEMENT: { type: 'string', enum: ['on', 'off'], default: 'off' }
